@@ -595,9 +595,10 @@ impl State {
             own
         }
     }
-    pub fn pill(&self) -> Pill {
-        let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
+    /// What the pill of one screen is about. Notifications, and the codes in them, are for the main one.
+    pub fn pill(&self, monitor: isize) -> Pill {
+        let (now, main) = (Instant::now(), monitor == self.main);
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| main && *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
@@ -606,7 +607,7 @@ impl State {
             Pill::Shot
         } else if toast.is_some() {
             Pill::Toast
-        } else if self.code.as_ref().is_some_and(|c| c.until > now) {
+        } else if main && self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
         } else if self.timer.is_some() {
             Pill::Timer
@@ -703,15 +704,29 @@ mod tests {
         assert!(st.agenda(d.add(2)).is_empty());
     }
     #[test]
+    fn only_the_main_screen_shows_notifications() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        (st.main, st.monitor) = (1, 2);
+        let until = Instant::now() + Duration::from_secs(60);
+        st.code = Some(Code { digits: "482913".into(), from: "Bank".into(), copied: false, until });
+        assert_eq!((st.pill(1), st.pill(2)), (Pill::Code, Pill::Idle));
+        let note = os::notify::Note { id: 1, app: "Mail".into(), aumid: String::new(), title: "Hello".into(), body: String::new(), at: 0, face: None, link: None };
+        st.toast = Some(Toast { note, until, to: To::Sender });
+        assert_eq!((st.pill(1), st.pill(2)), (Pill::Toast, Pill::Idle));
+        // The volume is no notification.
+        st.volume_until = Some(until);
+        assert_eq!((st.pill(1), st.pill(2)), (Pill::Volume, Pill::Volume));
+    }
+    #[test]
     fn the_pill_shows_events_of_your_own() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
         let own = |title: &str, start| OwnEvent { title: title.into(), start };
         st.now = d.at(14 * 60 + 30);
         st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
-        assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into()));
+        assert_eq!(st.pill(st.main), Pill::Next(d.at(15 * 60), "Dentist".into()));
         st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false }];
-        assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
+        assert_eq!(st.pill(st.main), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
         // One without a time is kept at midnight, and does not start then.
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
