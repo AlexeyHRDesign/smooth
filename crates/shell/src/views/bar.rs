@@ -14,6 +14,8 @@ use smooth_core::{rect, Rect};
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+/// Between the edge of an island and what is round in it, on every side: highlights and covers.
+const EDGE: f32 = 4.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -269,14 +271,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
-            f.gap(6.0);
+            f.gap(EDGE);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
                 // The clickable area goes under what is drawn, so reserve it first.
                 f.gap(9.0);
                 draw(f);
                 f.gap(9.0);
-                let r = rect(from, 4.0, f.x - from, f.h - 8.0);
+                let r = rect(from, EDGE, f.x - from, f.h - EDGE * 2.0);
                 if let Some(ui) = &mut f.ui {
                     let s = ui.spot(r, label, 16.0, act);
                     s.alt = Act::Open(What::Menu(Menu::Bar));
@@ -316,7 +318,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
-            f.gap(6.0);
+            f.gap(EDGE);
             return;
         }
         _ => {}
@@ -590,13 +592,12 @@ fn pill(f: &mut Flow, st: &State) {
         }
         Pill::Media => {
             let Some(t) = &st.track else { return };
-            f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                let r = r.center(30.0, 30.0);
-                match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
-                    None => ui.picture(&IconRef::App(t.app.clone()), r),
-                }
+            f.gap(EDGE);
+            // As round as the end of the island.
+            let round = f.h - EDGE * 2.0;
+            f.add(round, |ui, r| match &st.cover {
+                Some(k) => ui.p.image(&k.1, r.center(round, round), round / 2.0, 1.0),
+                None => ui.picture(&IconRef::App(t.app.clone()), r.center(30.0, 30.0)),
             });
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
@@ -614,9 +615,18 @@ fn pill(f: &mut Flow, st: &State) {
                     ui.text(&t.artist, a, 11.5, 400, c.dim);
                 }
             });
-            f.gap(14.0);
-            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
-            f.gap(16.0);
+            f.gap(10.0);
+            // They lie on the island, which opens the brief everywhere else.
+            use smooth_platform::media::Cmd;
+            let toggle = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
+            for (on, (glyph, label), cmd) in [(t.can_prev, (g::PREV, tr("Previous")), Cmd::Prev), (true, toggle, Cmd::Toggle), (t.can_next, (g::NEXT, tr("Next")), Cmd::Next)] {
+                if on {
+                    f.add(30.0, |ui, r| {
+                        ui.icon_button(r.center(30.0, 30.0), glyph, label, Act::Media(cmd));
+                    });
+                }
+            }
+            f.gap(8.0);
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
