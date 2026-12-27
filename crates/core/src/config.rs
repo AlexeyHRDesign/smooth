@@ -188,6 +188,8 @@ pub struct Bar {
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
+    /// Islands that only the main screen shows.
+    pub main_only: Vec<Island>,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
@@ -343,6 +345,7 @@ impl Default for Bar {
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
+            main_only: vec![],
             floating_panels: false,
             hide: Hide::Never,
             reserve_space: true,
@@ -455,6 +458,9 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        // The pill is where the news and most panels appear.
+        let mut seen = std::collections::HashSet::from([Island::Pill]);
+        self.bar.main_only.retain(|i| seen.insert(*i));
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {

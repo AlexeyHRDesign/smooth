@@ -574,6 +574,10 @@ impl State {
         let b = &self.cfg.bar;
         b.all_screens && (b.apps_on == AppsOn::Own || b.apps_on == AppsOn::MainAndOwn && monitor != self.main)
     }
+    /// Whether the bar of a screen has an island, if there is room for it.
+    pub fn on_screen(&self, i: Island, monitor: isize) -> bool {
+        monitor == self.main || !self.cfg.bar.main_only.contains(&i)
+    }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
         if !self.own_only(monitor) {

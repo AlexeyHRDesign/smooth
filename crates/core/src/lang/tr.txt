@@ -308,6 +308,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = Bildirimler, kodlar ve ses düzeyi için kapsül görünmeye devam eder.
 Islands = Adalar
 Drag islands along the bar to arrange them. = Adaları sıralamak için çubuk üzerinde sürükleyin.
+On the other screens = Diğer ekranlarda
+The main screen shows every island you chose above. The pill is on all of them. = Ana ekran yukarıda seçtiğiniz tüm adaları gösterir. Kapsül hepsinde bulunur.
 Magnify icons = Simgeleri büyüt
 Middle-click to close an app = Orta tıkla uygulamayı kapat
 Closes all its windows instead of opening a new one = Yeni pencere açmak yerine tüm pencerelerini kapatır

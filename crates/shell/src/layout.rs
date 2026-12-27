@@ -18,14 +18,17 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
     let order = &st.cfg.bar.order;
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
-    let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
+    // A panel brings its island along, also where that is not shown.
+    let here = |i: &&Island| st.on_screen(**i, ctx.monitor) || grown.is_some_and(|g| g.0 == **i);
+    let mut items: Vec<_> = order.iter().filter(here).map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // The apps take what the others leave.
-    let n = st.tasks_on(ctx.monitor).len();
+    let apps = items.iter().any(|i| i.kind == Island::Apps);
+    let n = if apps { st.tasks_on(ctx.monitor).len() } else { 0 };
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others);
+        let (least, room) = (if apps { 10.0 + bar::SLOT } else { 0.0 }, ctx.w - MARGIN * 2.0 - others);
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
@@ -162,6 +165,24 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn other_screens_leave_out_what_only_the_main_one_shows() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.main = 1;
+        let other = islands(&st, &sh, &mut ctx, None);
+        st.cfg.bar.main_only = Island::ALL.iter().copied().filter(|i| *i != Island::Pill).collect();
+        let kinds = |v: Vec<(Island, Rect)>| v.into_iter().map(|i| i.0).collect::<Vec<_>>();
+        let v = islands(&st, &sh, &mut ctx, None);
+        assert!((v[0].1.cx() - ctx.w / 2.0).abs() <= 1.0);
+        assert_eq!(kinds(v), [Island::Pill]);
+        // The switches can still be opened there, and then their island is there too.
+        let v = islands(&st, &sh, &mut ctx, Some((Island::Status, (384.0, 500.0))));
+        assert_eq!(v.iter().find(|i| i.0 == Island::Status).map(|i| (i.1.w, i.1.h)), Some((384.0, 500.0)));
+        assert_eq!(v.len(), 2);
+        ctx.monitor = 1;
+        assert_eq!(islands(&st, &sh, &mut ctx, None), other, "the main screen keeps everything");
     }
     #[test]
     fn popovers_clear_the_bar_on_both_edges() {

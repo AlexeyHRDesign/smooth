@@ -269,6 +269,14 @@ fn rows(l: &mut List, p: Page) {
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
+            if cfg.bar.all_screens {
+                l.section(tr("On the other screens"));
+                l.note(tr("The main screen shows every island you chose above. The pill is on all of them."));
+                for i in Island::ALL.iter().copied().filter(|i| *i != Island::Pill && cfg.bar.order.contains(i)) {
+                    let on = !cfg.bar.main_only.contains(&i);
+                    l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.main_only.push(i) } else { c.bar.main_only.retain(|x| *x != i) })));
+                }
+            }
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
