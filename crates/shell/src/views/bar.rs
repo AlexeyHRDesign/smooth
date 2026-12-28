@@ -15,6 +15,8 @@ use smooth_core::{rect, Rect};
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+/// Between the edge of an island and what is round in it, on every side: highlights and covers.
+const EDGE: f32 = 4.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -72,6 +74,17 @@ struct Flow<'u, 'a, 'p> {
     c: Palette,
     x: f32,
     h: f32,
+    /// The panel that is open next to it.
+    open: Option<&'u What>,
+    /// Where its buttons are, and the only one to draw, if not all of them.
+    parts: Vec<Part>,
+    only: Option<usize>,
+}
+/// One of several buttons of an island: where it begins and how wide it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Part {
+    pub x: f32,
+    pub w: f32,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
@@ -99,7 +112,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = if i == Island::Pill { pill_height(st) } else { H };
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, open: None, parts: vec![], only: None };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
 }
@@ -125,7 +138,23 @@ pub fn draw(ui: &mut Ui, i: Island) {
             _ => None,
         };
     }
-    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
+    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h, open: None, parts: vec![], only: None }, st, ctx, i);
+}
+/// The buttons of the island with the time, which stay while one of their panels is open.
+pub fn buttons(st: &State, sh: &Shared, ctx: Ctx) -> Vec<Part> {
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: H, open: None, parts: vec![], only: None };
+    island(&mut f, st, ctx, Island::Status);
+    f.parts
+}
+/// The part of any further room that is left of button `i` out of `n`: they spread over all of it, from end to end.
+pub fn spread(i: usize, n: usize) -> f32 {
+    i as f32 / (n.max(2) - 1) as f32
+}
+/// Only one of them, in an area of its own.
+pub fn button(ui: &mut Ui, open: &What, i: usize) {
+    let (st, ctx, c, sh) = (ui.st, ui.ctx, ui.c, ui.p.shared());
+    let Some(part) = buttons(st, sh, ctx).get(i).copied() else { return };
+    island(&mut Flow { ui: Some(ui), sh, c, x: -part.x, h: H, open: Some(open), parts: vec![], only: Some(i) }, st, ctx, Island::Status);
 }
 
 /// What an island says, in words.
@@ -312,19 +341,30 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
-            f.gap(6.0);
+            f.gap(EDGE);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
+                let hidden = if f.only.is_some_and(|i| i != f.parts.len()) { f.ui.take() } else { None };
+                if matches!((&act, f.open), (Act::Toggle(w), Some(o)) if w.same(o)) {
+                    // Its light goes under what is drawn, so find out how wide that is.
+                    let ui = f.ui.take();
+                    draw(f);
+                    let w = f.x - from + 18.0;
+                    (f.ui, f.x) = (ui, from);
+                    f.add(0.0, |ui, _| ui.p.fill(rect(from, EDGE, w, H - EDGE * 2.0), 16.0, c.glow));
+                }
                 // The clickable area goes under what is drawn, so reserve it first.
                 f.gap(9.0);
                 draw(f);
                 f.gap(9.0);
-                let r = rect(from, 4.0, f.x - from, f.h - 8.0);
+                let r = rect(from, EDGE, f.x - from, f.h - EDGE * 2.0);
                 if let Some(ui) = &mut f.ui {
                     let s = ui.spot(r, label, 16.0, act);
                     s.alt = Act::Open(What::Menu(Menu::Bar));
                     s.detail = detail;
                 }
+                f.ui = f.ui.take().or(hidden);
+                f.parts.push(Part { x: from, w: r.w });
             };
             if let Some(w) = &st.weather {
                 chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
@@ -359,7 +399,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
-            f.gap(6.0);
+            f.gap(EDGE);
             return;
         }
         _ => {}
@@ -504,8 +544,8 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let size = st.cfg.bar.icon_size;
     let place = |r: Rect| rect(r.cx() - size / 2.0, r.cy() - size / 2.0 - 1.0, size, size);
     let hug = |r: Rect| place(r).inset(-HUG, -HUG);
-    // The corners of an icon are about as round as this when it is large, and those of the highlight lie around them.
-    let round = 10.0 + HUG;
+    // The corners of the highlight run along those of the island, which are around the same point.
+    let round = super::radius(&What::Island(Island::Apps), H + swell(st).unwrap_or(0.0)) - below(st);
     // They touch, so that there is always one with the highlight.
     let spot = |r: Rect| r.center(SLOT, 34.0);
     f.gap(ends(st));

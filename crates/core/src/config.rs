@@ -238,6 +238,8 @@ pub struct Home {
     pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
+    /// Opens from the date and the time too when they are clicked, not only from the pill.
+    pub in_place: bool,
     pub focus_minutes: i64,
 }
 
@@ -364,7 +366,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, in_place: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {

@@ -48,6 +48,7 @@ pub struct Frame {
 }
 const PLACE: [&HSTRING; 4] = [h!("Offset.X"), h!("Offset.Y"), h!("Size.X"), h!("Size.Y")];
 const BASE: [&HSTRING; 4] = [h!("x"), h!("y"), h!("w"), h!("h")];
+const ROUND: &HSTRING = h!("q");
 
 impl Frame {
     /// `line`: thickness of the outline; 0 for a filled highlight.
@@ -74,6 +75,7 @@ impl Frame {
         for n in BASE {
             base.InsertScalar(n, 0.0)?;
         }
+        base.InsertScalar(ROUND, 0.0)?;
         let area = self.visual.Size()?;
         self.visual.SetOffset(v3(0.0, -room))?;
         self.visual.SetSize(v2(area.X, area.Y + room * 2.0))?;
@@ -81,6 +83,8 @@ impl Frame {
         for (name, e) in [
             (h!("Offset"), format!("Vector2(g.x - (g.w - {pad} * 2) * {more} / 2, g.y + {room} + l.k * {shift} - (g.h - {pad} * 2) * {more} / 2)")),
             (h!("Size"), format!("Vector2(g.w + (g.w - {pad} * 2) * {more}, g.h + (g.h - {pad} * 2) * {more})")),
+            // As round as it is meant to be when it is large, and a circle as long as it is too small for that.
+            (h!("CornerRadius"), format!("Vector2(1, 1) * Min(g.q, Min(g.w + (g.w - {pad} * 2) * {more}, g.h + (g.h - {pad} * 2) * {more}) / 2)")),
         ] {
             let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(e))?;
             e.SetReferenceParameter(h!("g"), &base)?;
@@ -110,7 +114,10 @@ impl Frame {
         let i = self.line / 2.0;
         let a = r.inset(i, i);
         let q = (radius - i).max(0.0).min(a.w / 2.0).min(a.h / 2.0);
-        self.geo.SetCornerRadius(v2(q, q))?;
+        match &self.base {
+            Some(b) => b.InsertScalar(ROUND, radius)?,
+            None => self.geo.SetCornerRadius(v2(q, q))?,
+        }
         match on.filter(|_| was.is_some()) {
             Some(k) => self.shape_to(a, k)?,
             None => {

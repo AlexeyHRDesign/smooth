@@ -14,6 +14,7 @@ pub mod widgets;
 use crate::state::*;
 use crate::ui::{Ctx, Ui};
 use smooth_compose::painter::Shared;
+use smooth_core::config::Island;
 
 /// Parts of the state. A view is painted again only when one of its parts changed.
 pub mod topic {
@@ -204,6 +205,8 @@ pub fn radius(w: &What, h: f32) -> f32 {
 
 pub fn draw(ui: &mut Ui, w: &What) {
     match w {
+        // All of it stays when a panel opens: see `still`.
+        What::Island(Island::Status) => {}
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),
@@ -228,12 +231,49 @@ pub fn draw(ui: &mut Ui, w: &What) {
     }
 }
 
-/// What stays in its place while the pages of a panel slide past each other. `draw` leaves room for it.
-pub fn still(w: &What) -> Option<fn(&mut Ui)> {
+/// What stays in its place while pages slide past each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Still {
+    /// The search. `draw` leaves room for it.
+    Field,
+    /// One of the buttons of an island, also while that is a panel. It gets the room beside them.
+    Button(usize),
+}
+/// `row`: whether the panel has the buttons of its island.
+pub fn still(st: &State, sh: &Shared, ctx: Ctx, w: &What, row: bool) -> Vec<Still> {
     match w {
-        What::Start => Some(start::field),
-        _ => None,
+        _ if row || *w == What::Island(Island::Status) => (0..bar::buttons(st, sh, ctx).len()).map(Still::Button).collect(),
+        What::Start => vec![Still::Field],
+        _ => vec![],
     }
+}
+pub fn draw_still(ui: &mut Ui, s: Still, w: &What) {
+    match s {
+        Still::Field => start::field(ui),
+        Still::Button(i) => bar::button(ui, w, i),
+    }
+}
+/// All of it in one picture.
+pub fn draw_all(ui: &mut Ui, w: &What) {
+    match w {
+        What::Island(i) => bar::draw(ui, *i),
+        _ => draw(ui, w),
+    }
+    if *w == What::Start {
+        start::field(ui);
+    }
+}
+/// Whether an island keeps its buttons in sight when it turns into a panel.
+pub fn keeps_row(i: Island) -> bool {
+    i == Island::Status
+}
+/// How large an island gets when it turns into a panel.
+pub fn grown(st: &State, sh: &Shared, ctx: Ctx, i: Island, w: &What) -> (f32, f32) {
+    if !keeps_row(i) {
+        return size(st, sh, ctx, w);
+    }
+    let (s, row) = (size(st, sh, Ctx { h: ctx.h - bar::H, ..ctx }, w), bar::size(st, sh, ctx, i));
+    (s.0.max(row.0), s.1 + row.1)
 }
 
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.

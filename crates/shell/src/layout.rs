@@ -76,6 +76,11 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     placed.into_iter().map(place).collect()
 }
 
+/// The strip of a panel at `r` in which the buttons of its island stay.
+pub fn strip(r: Rect, edge: Edge) -> Rect {
+    rect(0.0, if edge == Edge::Bottom { r.h - bar::H } else { 0.0 }, r.w, bar::H)
+}
+
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
@@ -110,6 +115,7 @@ pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::{Quick, What};
     use smooth_compose::Gfx;
     fn screen(w: f32, h: f32) -> (Ctx, State) {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
@@ -117,6 +123,32 @@ mod tests {
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
+    }
+    #[test]
+    fn the_buttons_of_an_island_stay_in_its_panel() {
+        let sh = shared();
+        let status = |v: Vec<(Island, Rect)>| v.into_iter().find(|p| p.0 == Island::Status).unwrap().1;
+        for edge in [Edge::Bottom, Edge::Top] {
+            for before in [false, true] {
+                let (mut ctx, mut st) = screen(1920.0, 1080.0);
+                st.cfg.bar.edge = edge;
+                st.cfg.bar.order = if before { vec![Island::Status, Island::Pill, Island::Apps] } else { vec![Island::Apps, Island::Pill, Island::Status] };
+                let was = status(islands(&st, &sh, &mut ctx, None));
+                for what in [What::Home, What::Weather, What::Quick(Quick::Main)] {
+                    let size = crate::views::grown(&st, &sh, ctx, Island::Status, &what);
+                    let r = status(islands(&st, &sh, &mut ctx, Some((Island::Status, size))));
+                    let row = strip(r, edge);
+                    assert_eq!((r.y + row.y, row.w, row.h), (was.y, r.w, was.h), "{what:?} {edge:?} {before}");
+                    // From end to end, as far from both as before.
+                    let all = bar::buttons(&st, &sh, ctx);
+                    let x = |i: usize| all[i].x + (r.w - was.w) * bar::spread(i, all.len());
+                    let last = all.len() - 1;
+                    assert_eq!(x(0), all[0].x);
+                    assert!((r.w - x(last) - all[last].w - x(0)).abs() < 1.0);
+                    assert!((0..last).all(|i| x(i) + all[i].w <= x(i + 1)));
+                }
+            }
+        }
     }
     #[test]
     fn tray_only_takes_space_for_visible_pins() {

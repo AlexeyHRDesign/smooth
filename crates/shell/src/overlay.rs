@@ -29,6 +29,14 @@ pub struct Panel {
     pub monitor: isize,
     /// What it belongs to: an island, a button, the point of a click.
     pub from: Rect,
+    /// The island it was opened in, if that is not the usual one.
+    pub at: Option<Island>,
+}
+impl Panel {
+    /// The island that expands for it, even when the panels are set to float.
+    pub fn owner(&self) -> Option<Island> {
+        self.at.or_else(|| panel_owner(&self.what))
+    }
 }
 
 /// A window taken from the bar by its picture, on its way to another place.
@@ -45,23 +53,26 @@ pub struct Cargo {
 }
 
 /// Which island a panel grows out of, if it does.
-pub fn grows_from(st: &State, w: &What) -> Option<Island> {
+pub fn grows_from(st: &State, p: &Panel) -> Option<Island> {
     if st.cfg.bar.floating_panels {
         None
     } else {
-        panel_owner(w)
+        p.owner()
     }
 }
 
 /// The side a panel comes from when it takes the place of another one in the same island: 1 is right.
 /// The start menu belongs to the apps, wherever they are. A page of the switches lies right of them.
-fn comes_from(old: &What, new: &What, places: &[(Island, Rect)]) -> f32 {
+fn comes_from(old: &What, new: &What, owner: Island, places: &[(Island, Rect)]) -> f32 {
     let x = |i: Island| places.iter().find(|p| p.0 == i).map(|p| p.1.cx());
     let start = match (x(Island::Pill), x(Island::Apps)) {
         (Some(pill), Some(apps)) if apps < pill => -1.0,
         _ => 1.0,
     };
     match (old, new) {
+        // The date is the last button of its island.
+        (_, What::Home) if owner == Island::Status => 1.0,
+        (What::Home, _) if owner == Island::Status => -1.0,
         (_, What::Start) => start,
         (What::Start, _) => -start,
         // The weather lies left of the switches.
@@ -343,8 +354,10 @@ impl Overlay {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
-        let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
+        let grown = panel.as_ref().and_then(|p| grows_from(st, p).map(|i| (i, views::grown(st, &sh, self.ctx, i, &p.what))));
         let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
+        // The buttons of an island stay in sight when it turns into a panel.
+        let row = grown.filter(|g| views::keeps_row(g.0)).map(|(_, s)| layout::strip(rect(0.0, 0.0, s.0, s.1), st.cfg.bar.edge));
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
         if matches!(panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Tray))) {
             let old = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == What::Quick(Quick::Tray));
@@ -378,6 +391,7 @@ impl Overlay {
         let switches = grown.zip(panel.as_ref()).is_some_and(|((owner, _), p)| old.iter().any(|(i, s)| *i == owner && !matches!(s.what, What::Island(_)) && s.what != p.what));
         for (i, r) in &places {
             let what = panel.as_ref().map(|p| &p.what).filter(|_| grown.is_some_and(|(owner, _)| owner == *i)).cloned().unwrap_or(What::Island(*i));
+            let row = row.filter(|_| grown.is_some_and(|(owner, _)| owner == *i));
             match old.iter().position(|b| b.0 == *i) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
@@ -407,13 +421,16 @@ impl Overlay {
                     let edge = if bottom { 1.0 } else { -1.0 };
                     let closes = !matches!(s.what, What::Island(_)) && matches!(what, What::Island(_));
                     let from = match () {
+                        // Unless that stays: then the glass only uncovers the panel above it.
+                        _ if (opens || closes) && views::keeps_row(*i) => Some((0.0, 0.0)),
                         _ if opens => Some((0.0, -edge)),
                         _ if closes => Some((0.0, edge)),
                         // Another panel in the same island, such as the brief after the start menu.
-                        _ if s.what != what && !matches!(what, What::Island(_)) => Some((comes_from(&s.what, &what, &places), 0.0)),
+                        _ if s.what != what && !matches!(what, What::Island(_)) => Some((comes_from(&s.what, &what, *i, &places), 0.0)),
                         _ => None,
                     };
                     let turn = from.filter(|_| !unseen).and_then(|from| Turn::new(motion, from));
+                    s.row = row;
                     s.update(&cx, &what, *r, dirty, springs, turn)?;
                     if opens || held {
                         s.glass.lift(0.0, motion.feedback())?;
@@ -429,7 +446,7 @@ impl Overlay {
                     self.bar.push((*i, s));
                 }
                 None => {
-                    let s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
+                    let s = Surface::new(&cx, &self.style, size, &what, *r, edge, row)?;
                     let c = Carrier::new(&self.gfx, &s.glass)?;
                     self.bars.Children()?.InsertAtTop(&c.visual)?;
                     if first || !self.side.shows(*i) {
@@ -496,7 +513,7 @@ impl Overlay {
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
-                    let mut s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
+                    let mut s = Surface::new(&cx, &self.style, size, &p.what, r, anchor, None)?;
                     s.owner = p.from.cx();
                     self.panels.Children()?.InsertAtTop(&s.glass.root)?;
                     let at = match &p.what {
@@ -547,7 +564,7 @@ impl Overlay {
             (Some(s), Some((what, r))) => s.update(&cx, what, *r, dirty, None, None)?,
             (None, Some((what, r))) => {
                 // At once: it takes the place of what the pointer was on.
-                let s = Surface::new(&cx, &self.style, size, what, *r, (0.0, 0.0))?;
+                let s = Surface::new(&cx, &self.style, size, what, *r, (0.0, 0.0), None)?;
                 self.panels.Children()?.InsertAtTop(&s.glass.root)?;
                 s.glass.show()?;
                 self.cargo = Some(s);
@@ -1041,11 +1058,15 @@ mod tests {
     fn panels_of_one_island_come_from_their_side() {
         let (pill, apps) = ((Island::Pill, rect(100.0, 0.0, 50.0, 46.0)), (Island::Apps, rect(300.0, 0.0, 50.0, 46.0)));
         for (places, start) in [(vec![pill, apps], 1.0), (vec![(Island::Pill, apps.1), (Island::Apps, pill.1)], -1.0), (vec![pill], 1.0)] {
-            assert_eq!(comes_from(&What::Home, &What::Start, &places), start);
-            assert_eq!(comes_from(&What::Start, &What::Home, &places), -start);
+            assert_eq!(comes_from(&What::Home, &What::Start, Island::Pill, &places), start);
+            assert_eq!(comes_from(&What::Start, &What::Home, Island::Pill, &places), -start);
         }
         let (main, sound) = (What::Quick(Quick::Main), What::Quick(Quick::Sound));
-        assert_eq!((comes_from(&main, &sound, &[]), comes_from(&sound, &main, &[])), (1.0, -1.0));
+        let side = |a, b| comes_from(a, b, Island::Status, &[]);
+        assert_eq!((side(&main, &sound), side(&sound, &main)), (1.0, -1.0));
+        // The buttons lie in this order, and so do their panels.
+        assert_eq!((side(&What::Weather, &main), side(&main, &What::Home), side(&What::Weather, &What::Home)), (1.0, 1.0, 1.0));
+        assert_eq!((side(&What::Home, &main), side(&main, &What::Weather), side(&What::Home, &What::Weather)), (-1.0, -1.0, -1.0));
     }
     #[test]
     fn refreshes_do_not_starve_pending_window_previews() {
@@ -1069,18 +1090,22 @@ mod tests {
     fn floating_panels_leave_their_islands_in_place() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
+        let open = |what| Panel { what, monitor: 0, from: Rect::default(), at: None };
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
             for what in [What::Start, What::Home, What::Clips, What::Code, What::Shot, What::Update] {
-                assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
+                assert_eq!(grows_from(&st, &open(what.clone())), (!floating).then_some(Island::Pill));
             }
             for what in [What::Quick(Quick::Main), What::Weather] {
-                assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Status));
+                assert_eq!(grows_from(&st, &open(what.clone())), (!floating).then_some(Island::Status));
             }
-            assert_eq!(grows_from(&st, &What::Widget(Island::Github)), (!floating).then_some(Island::Github));
+            assert_eq!(grows_from(&st, &open(What::Widget(Island::Github))), (!floating).then_some(Island::Github));
+            // The brief also opens where it was clicked.
+            let there = Panel { at: Some(Island::Status), ..open(What::Home) };
+            assert_eq!(grows_from(&st, &there), (!floating).then_some(Island::Status));
             // These belong to icons, which have to stay in sight.
             for what in [What::Widget(Island::Apps), What::Windows("a".into())] {
-                assert_eq!(grows_from(&st, &what), None);
+                assert_eq!(grows_from(&st, &open(what.clone())), None);
             }
         }
     }
