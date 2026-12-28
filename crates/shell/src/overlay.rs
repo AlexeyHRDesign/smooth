@@ -164,6 +164,8 @@ pub struct Overlay {
     style: GlassStyle,
     wall: Option<Layer>,
     lens: Lens,
+    /// The pointer is over the apps, and their island is higher.
+    swollen: bool,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
     thumbs_for: Vec<(isize, Rect)>,
@@ -233,6 +235,7 @@ impl Overlay {
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
             wall: None,
             lens: Lens::new(gfx)?,
+            swollen: false,
             thumbs: Thumbs::new(show),
             thumbs_at: None,
             thumbs_for: vec![],
@@ -454,15 +457,25 @@ impl Overlay {
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet);
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
+        if let Some((_, s)) = self.bar.iter().find(|b| b.0 == Island::Apps) {
+            let up = views::bar::swell(st).filter(|_| !motion.reduced).unwrap_or(0.0);
+            let round = views::radius(&s.what, s.rect.h + up) - views::radius(&s.what, s.rect.h);
+            s.glass.swell(&self.lens, ((up * self.scale).round(), round * self.scale))?;
+        }
+        // Magnified apps reach above the bar, and their island may go with them.
+        let over = |p: &Panel, gap: f32, bare: f32| match views::bar::swell(st) {
+            _ if apps.is_none_or(|a| !a.contains(p.from.cx(), p.from.cy())) => gap,
+            Some(up) => gap + up,
+            None => bare,
+        };
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
-                // Magnified apps reach above the bar.
-                What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
+                What::Tip(_) => layout::above(st, cx.ctx, p.from, s, over(p, 9.0, 19.0)),
                 w if st.cfg.bar.floating_panels && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
-                _ => layout::above(st, cx.ctx, p.from, s, 10.0),
+                _ => layout::above(st, cx.ctx, p.from, s, over(p, 10.0, 10.0)),
             }
         };
         let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
@@ -657,7 +670,7 @@ impl Overlay {
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
         for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
-            let r = px(s.rect, k);
+            let r = px(self.reach(st, s), k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
         }
         if v != self.region {
@@ -671,6 +684,12 @@ impl Overlay {
         }
     }
 
+    /// What a surface takes up right now, with the room for magnified icons.
+    fn reach(&self, st: &State, s: &Surface) -> Rect {
+        let up = views::bar::swell(st).filter(|_| self.swollen && s.what == What::Island(Island::Apps)).unwrap_or(0.0);
+        let y = if st.cfg.bar.edge == Edge::Bottom { s.rect.y - up } else { s.rect.y };
+        rect(s.rect.x, y, s.rect.w, s.rect.h + up)
+    }
     /// The part between the middle of an island and the edge of the screen. It belongs to the island
     /// too: the edge is easy to hit, and the pointer is there when it has called the bar. The button for the
     /// desktop has all of its corner.
@@ -732,7 +751,7 @@ impl Overlay {
             let f = self.surface(s)?;
             let below = || {
                 let What::Island(i) = f.what else { return None };
-                self.to_the_edge(st, i, f.rect).contains(x, y).then(|| ((x - f.rect.x).min(f.rect.w - 1.0), f.rect.h / 2.0))
+                (self.to_the_edge(st, i, f.rect).contains(x, y) || self.reach(st, f).contains(x, y)).then(|| ((x - f.rect.x).min(f.rect.w - 1.0), f.rect.h / 2.0))
             };
             let (lx, ly) = f.local(x, y).or_else(below)?;
             Some((s, f.page.hit(lx, ly)))
@@ -747,7 +766,9 @@ impl Overlay {
     }
 
     /// The pointer is over the apps, at `x` in units of the interface, or no longer there.
-    pub fn magnify(&self, x: Option<f32>, motion: Motion) {
+    pub fn magnify(&mut self, st: &State, x: Option<f32>, motion: Motion) {
+        self.swollen = x.is_some() && !motion.reduced;
+        self.mask(st);
         let _ = match x {
             Some(x) => {
                 let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
@@ -755,7 +776,7 @@ impl Overlay {
             }
             None => Ok(()),
         }
-        .and_then(|_| self.lens.strength(x.is_some() as u8 as f32, motion.popover()));
+        .and_then(|_| self.lens.strength(x.is_some() as u8 as f32, motion.follow()));
     }
     pub fn lens_to(&self, x: f32) {
         let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
