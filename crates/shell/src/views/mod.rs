@@ -107,6 +107,8 @@ pub fn topics(w: &What) -> u32 {
 pub struct Key {
     shell: String,
     content: String,
+    /// Where it lies among the pages of the same panel, from left to right. They slide past each other.
+    pub at: i32,
 }
 
 /// How much of a surface a change replaces.
@@ -146,12 +148,16 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
-        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
+        What::Start => (format!("start{}", start::searching(st)), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         w => (format!("{w:?}"), String::new()),
     };
-    Key { shell, content }
+    let at = match w {
+        What::Start => start::searching(st) as i32,
+        _ => 0,
+    };
+    Key { shell, content, at }
 }
 
 /// Size in units of the interface, before scaling.
@@ -222,6 +228,14 @@ pub fn draw(ui: &mut Ui, w: &What) {
     }
 }
 
+/// What stays in its place while the pages of a panel slide past each other. `draw` leaves room for it.
+pub fn still(w: &What) -> Option<fn(&mut Ui)> {
+    match w {
+        What::Start => Some(start::field),
+        _ => None,
+    }
+}
+
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
 pub fn body(ui: &mut Ui, w: &What) {
     match w {
@@ -256,5 +270,20 @@ mod tests {
         assert_eq!(change(&key(&st, &What::Quick(Quick::Main)), &key(&st, &What::Quick(Quick::Wifi))), Change::Page);
         assert_eq!(change(&key(&st, &What::Welcome(0)), &key(&st, &What::Welcome(1))), Change::Page);
         assert_eq!(change(&home, &key(&st, &What::Settings(Page::General))), Change::Page);
+    }
+    #[test]
+    fn the_search_lies_right_of_the_start_menu_and_is_as_wide() {
+        use crate::state::Field;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let (start, wide) = (key(&st, &What::Start), start::size(&st, ctx).0);
+        // Only spaces are not a search yet.
+        for (text, at) in [(" ", 0), ("a", 1), ("ab", 1)] {
+            st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new(text));
+            let now = key(&st, &What::Start);
+            assert_eq!((now.at, change(&start, &now) == Change::Page), (at, at == 1));
+            assert_eq!(start::size(&st, ctx).0, wide);
+        }
     }
 }

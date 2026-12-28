@@ -359,6 +359,12 @@ impl Glass {
         v.StartAnimation(h!("Offset"), &x)
     }
 
+    /// Have something show only while the glass is large: not at all up to a height of `from`, and wholly from `to` on.
+    pub fn show_from(&self, v: &impl Interface, from: f32, to: f32) -> Result<()> {
+        let x = self.expr(&HSTRING::from(format!("Clamp((g.h - {from}) / {}, 0, 1)", to - from)))?;
+        v.cast::<Visual>()?.StartAnimation(h!("Opacity"), &x)
+    }
+
     fn numbers(&self, s: Shape) -> [f32; 5] {
         let (ax, ay) = self.anchor.get();
         [s.rect.x + s.rect.w * ax, s.rect.y + s.rect.h * ay, s.rect.w, s.rect.h, s.radius]
