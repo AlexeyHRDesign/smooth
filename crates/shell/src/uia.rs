@@ -79,6 +79,7 @@ fn surface_no(s: Slot) -> usize {
     match s {
         Slot::Menu => 1,
         Slot::Sheet => 2,
+        Slot::Settings => 64,
         Slot::Pop => 3,
         Slot::Bar(i) => 4 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
     }
@@ -94,6 +95,7 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
     let slot = match id >> 20 {
         1 => Slot::Menu,
         2 => Slot::Sheet,
+        64 => Slot::Settings,
         3 => Slot::Pop,
         n => Slot::Bar(*Island::ALL.get(n.checked_sub(4)?)?),
     };
@@ -103,10 +105,12 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
 
 /// Copy what is shown now.
 pub fn publish(a: &App) {
-    let all = a.screens.iter().map(|s| {
+    let all = a.screens.iter().flat_map(|s| {
         let mut out = Snap { origin: (s.m.x, s.m.y), ..Default::default() };
-        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
+        let mut settings = Snap { origin: out.origin, ..Default::default() };
+        let slots = [Slot::Menu, Slot::Sheet, Slot::Settings, Slot::Pop].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
         for slot in slots {
+            let out = if slot == Slot::Settings { &mut settings } else { &mut out };
             let Some(f) = s.surface(slot).filter(|_| !matches!(slot, Slot::Bar(i) if !s.side.shows(i))) else { continue };
             let group = surface_no(slot) << 20 | GROUP;
             let px = |r: Rect| crate::surface::px(r, s.scale);
@@ -137,9 +141,10 @@ pub fn publish(a: &App) {
             }
         }
         if let Some((_, slot, p)) = a.focus.filter(|f| f.0 == s.input) {
-            out.focus = encode(slot, p);
+            let focus = if slot == Slot::Settings { &mut settings } else { &mut out };
+            focus.focus = encode(slot, p);
         }
-        (s.input, Rc::new(out))
+        std::iter::once((s.input, Rc::new(out))).chain(s.preferences().map(|w| (w.0, Rc::new(settings))))
     });
     let all: HashMap<_, _> = all.collect();
     SNAPS.set(all);
@@ -460,7 +465,7 @@ mod tests {
     use super::*;
     #[test]
     fn numbers_lead_back_to_places() {
-        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
+        let slots = [Slot::Menu, Slot::Sheet, Slot::Settings, Slot::Pop].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
         for s in slots {
             for p in [Place::Chrome(0), Place::Chrome(7), Place::Body(0), Place::Body(900)] {
                 assert_eq!(decode(encode(s, p)), Some((s, p)));

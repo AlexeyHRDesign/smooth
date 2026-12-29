@@ -4,7 +4,7 @@
 use crate::jobs::{Link, Msg};
 use crate::{guard, win};
 use smooth_core::i18n::tr;
-use smooth_core::release::{self, Memory, Release, LARGEST, REPO};
+use smooth_core::release::{self, Memory, Release, LARGEST, UPSTREAM};
 use smooth_core::store;
 use smooth_platform::util::{sha256, thread};
 use smooth_platform::web;
@@ -24,7 +24,7 @@ pub enum Answer {
 
 /// What is remembered between two runs.
 pub fn memory_file() -> PathBuf {
-    crate::app::file("update.json")
+    crate::app::file("fork-update.json")
 }
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
@@ -56,7 +56,13 @@ fn gh(args: &[&str]) -> Option<Vec<u8>> {
 pub fn look(link: &Link) {
     let link = link.clone();
     thread("update", move || {
-        let path = format!("repos/{REPO}/releases/latest");
+        let upstream = web::get(&format!("https://api.github.com/repos/{UPSTREAM}/releases/latest")).ok().and_then(|text| release::upstream_version(&text));
+        link.send(Msg::Upstream(upstream));
+        let Some(repo) = release::fork() else {
+            link.send(Msg::Release(if upstream.is_some() { Answer::Nothing } else { Answer::Silence }));
+            return;
+        };
+        let path = format!("repos/{repo}/releases/latest");
         let text = match web::get(&format!("https://api.github.com/{path}")) {
             Err(e) if web::missing(&e) => Ok(gh(&[&path]).map(|b| String::from_utf8_lossy(&b).into_owned())),
             r => r.map(Some),
@@ -77,6 +83,9 @@ pub fn fetch(link: &Link, r: Release, trial: bool) {
     });
 }
 fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
+    if !release::fork().is_some_and(|repo| r.from_repo(repo)) {
+        return Err(tr("What arrived is not what was published").into());
+    }
     let mut told = 0;
     let part = |n: usize| {
         let p = (n as u64 * 100 / r.size.max(1)).min(100);

@@ -54,7 +54,7 @@ const NOTCH: f32 = 92.0;
 
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
-        self.screens.iter().position(|s| s.input == win)
+        self.screens.iter().position(|s| s.input == win || s.preferences().is_some_and(|p| p.0 == win))
     }
 
     pub fn input(&mut self, e: Ev) {
@@ -354,6 +354,9 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
+        if slot == Slot::Settings && !matches!(self.panel(), Some(What::Settings(_))) {
+            self.activate_settings();
+        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
@@ -550,6 +553,7 @@ impl App {
                 }
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::MotionStrength => self.set(|c| c.look.motion_strength = (v * 100.0).round() as u8),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
@@ -811,6 +815,7 @@ impl App {
                         self.forget_password();
                         self.dirty |= topic::VIEW;
                     }
+                    _ if matches!(self.panel(), Some(What::Settings(_))) => self.close_settings(),
                     _ => self.close(true),
                 }
                 return;
@@ -875,6 +880,9 @@ impl App {
     pub fn front(&self) -> Option<(usize, Slot)> {
         let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
+        if matches!(p.what, What::Settings(_)) {
+            return Some((n, Slot::Settings));
+        }
         let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
         Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what).map(Slot::Bar))?))
     }

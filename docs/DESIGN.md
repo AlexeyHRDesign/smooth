@@ -38,6 +38,10 @@ Neither window ever takes part in Alt+Tab, Win+Tab or “show desktop”.
 
 Above the painted content come live window pictures from the window manager (`compose/thumbs.rs`).
 
+Settings use their own ordinary taskbar window. `shell/win.rs` handles the title bar and native window state.
+`Shown.settings` keeps the selected page alive when another panel takes focus. `Overlay::settings_window` attaches
+the existing glass and page to a separate composition target. Its input stays out of the topmost HUD region.
+
 ## Glass
 
 A `Glass` is a backdrop, a tint, a rim, a shadow and content. All of them are tied by expressions to **five numbers in one property
@@ -51,6 +55,8 @@ The live backdrop shows what is behind the *window*, never the glass below in th
 blur between backdrop and tint that takes care of those (`Glass::over`).
 
 ## Movement
+
+Appearance stores motion strength as 0–100. The UI shows 0–1. `Pair::blend` combines the original panel springs with Motion paths, and `bar::growth` controls the icon lens.
 
 `motion` describes springs by angular frequency and damping, and keeps an exact model of each one that runs. When a movement is
 interrupted, the model supplies the position and the velocity at that moment and the next spring starts from there. This avoids asking
@@ -241,6 +247,11 @@ process means nothing. An app counts as gone when its entry is, and only then do
 
 ## Updating
 
+Release builds use `SMOOTH_FORK_REPO` from the release workflow. Local builds without it cannot install updates.
+The original repository supplies only a version for About and a fixed changelog link. Keep `release::BASE` at
+the original version included in the fork, independently of the fork release number.
+
+
 `shell/update.rs` does it, `core/release.rs` reads what GitHub says. Smooth looks for a new version 40 seconds after it starts and every six hours, and tells about each
 version once. It never installs anything by itself.
 
@@ -264,7 +275,7 @@ it signs in by itself, and Smooth never sees a token.
 
 ## Files
 
-In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
+In `%LOCALAPPDATA%\Smooth Fork` (or the folder in `SMOOTH_HOME`):
 
 | | |
 |---|---|
@@ -273,7 +284,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `stash` | the pictures that were copied |
 | `taskbar.txt` | there only while the taskbar is hidden |
 | `timer.json` | there only during an update: the timer that was running |
-| `update.json` | which version ran last, and which one you have been told about |
+| `fork-update.json` | which version ran last, and which one you have been told about |
 | `claude.json` | the last plan limits Claude Code reported |
 | `crash.txt` | the last panic, if there was one; it is not sent anywhere |
 

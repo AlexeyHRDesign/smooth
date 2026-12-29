@@ -318,6 +318,7 @@ impl Caret {
 /// What a lens does to things. Sizes are physical pixels.
 #[derive(Clone, Copy, Debug)]
 pub struct Growth {
+    pub blend: f32,
     /// So much of their size is added to all of them,
     pub all: f32,
     /// and so much to the one right under the pointer.
@@ -335,13 +336,18 @@ impl Growth {
     pub fn of(&self, far: f32) -> f32 {
         let soft = self.reach * SOFT;
         let near = (1.0 - (far.hypot(soft) - soft) / self.reach).max(0.0);
-        self.all + self.more * near * near
+        let old = (1.0 - far.abs() / (self.reach * 92.0 / 130.0)).max(0.0);
+        self.all + self.more * (near * near * self.blend + old * old * (3.0 - 2.0 * old) * (1.0 - self.blend))
     }
     /// What is added to something with its middle at `x`, as a formula in which `l` is the lens.
     fn at(&self, x: &str) -> String {
         let Growth { all, more, reach, .. } = self;
         let soft = reach * SOFT;
-        format!("(l.k * ({all} + {more} * Square(Max(0, 1 - (Sqrt(Square({x} - l.x) + {soft} * {soft}) - {soft}) / {reach}))))")
+        let t = self.blend;
+        let r = reach * 92.0 / 130.0;
+        let old = format!("Max(0, 1 - Abs({x} - l.x) / {r})");
+        let near = format!("Max(0, 1 - (Sqrt(Square({x} - l.x) + {soft} * {soft}) - {soft}) / {reach})");
+        format!("(l.k * ({all} + {more} * ({t} * Square({near}) + (1 - {t}) * Square({old}) * (3 - 2 * {old}))))")
     }
 }
 
@@ -377,6 +383,12 @@ impl Lens {
         self.props.InsertScalar(h!("x"), x)
     }
     /// 1 while the pointer is over the bar, 0 otherwise.
+    pub fn fade_to(&self, k: f32, time: Duration) -> Result<()> {
+        let a = self.props.Compositor()?.CreateScalarKeyFrameAnimation()?;
+        a.InsertKeyFrame(1.0, k)?;
+        a.SetDuration(span(time.max(Duration::from_millis(1))))?;
+        self.props.StartAnimation(h!("k"), &a)
+    }
     pub fn strength(&self, k: f32, on: Option<Spring>) -> Result<()> {
         go(&self.props, h!("k"), None, k, on, Duration::ZERO)
     }

@@ -59,6 +59,8 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    Layouts(isize, isize, Vec<(isize, String)>),
+    Smooth,
     App(String),
     StartApp(String),
     /// Asks first: many uninstallers do not.
@@ -125,6 +127,7 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    MotionStrength,
     IconSize,
 }
 
@@ -151,10 +154,13 @@ pub enum Claude {
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    Layouts,
+    SwitchLayout(isize, isize),
     None,
     Open(What),
     Toggle(What),
     Close,
+    ResizeSettings(bool),
     App(String),
     Windows(String),
     Launch(String),
@@ -286,6 +292,8 @@ pub enum To {
 /// What is known about new versions.
 #[derive(Clone, Debug, Default)]
 pub struct Update {
+    pub upstream: Option<Version>,
+    pub upstream_failed: bool,
     /// The newest one, which may be the one that is running.
     pub release: Option<Release>,
     pub stage: Stage,
@@ -303,6 +311,9 @@ pub enum Stage {
     Failed(String),
 }
 impl Update {
+    pub fn upstream_newer(&self) -> bool {
+        self.upstream.is_some_and(|v| v > smooth_core::release::BASE)
+    }
     /// A version newer than this one.
     pub fn newer(&self) -> Option<&Release> {
         self.release.as_ref().filter(|r| r.version > Version::own())
@@ -360,6 +371,7 @@ pub struct State {
     /// Window → app id.
     pub owner: HashMap<isize, String>,
     pub names: HashMap<String, String>,
+    pub keyboard: String,
     pub active: isize,
     pub attention: HashSet<isize>,
     pub tasks: Vec<Task>,
@@ -437,6 +449,9 @@ pub struct State {
 }
 
 impl State {
+    pub fn motion_strength(&self) -> f32 {
+        self.cfg.look.motion_strength as f32 / 100.0
+    }
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
@@ -451,6 +466,7 @@ impl State {
             wins: vec![],
             owner: Default::default(),
             names: Default::default(),
+            keyboard: String::new(),
             active: 0,
             attention: Default::default(),
             agents: None,

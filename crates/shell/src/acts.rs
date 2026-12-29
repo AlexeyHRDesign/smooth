@@ -38,6 +38,22 @@ impl App {
             self.close_menu();
         }
         match a {
+            Act::Layouts => {
+                let front = wins::foreground();
+                let target = if self.screens.iter().any(|s| s.input == front) { self.before() } else { front };
+                let (current, choices) = util::keyboard_choices(target);
+                if !choices.is_empty() {
+                    self.open_menu(What::Menu(Menu::Layouts(target, current, choices)), at.monitor, at.from.x, at.from.y);
+                }
+            }
+            Act::SwitchLayout(target, key) => {
+                if wins::exists(target) {
+                    wins::front(target);
+                    if !util::request_layout(target, key) {
+                        self.say(tr("Keyboard layout"), tr("That did not work"));
+                    }
+                }
+            }
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
@@ -60,6 +76,12 @@ impl App {
                     self.open(w, Some(at.monitor), from)
                 }
             }
+            Act::ResizeSettings(minimise) => {
+                if let Some(window) = self.screen(at.monitor).and_then(|s| s.preferences()) {
+                    window.resize(minimise);
+                }
+            }
+            Act::Close if at.slot == Slot::Settings => self.close_settings(),
             Act::Close => self.close(true),
 
             Act::App(id) => self.app(&id, at.monitor),
@@ -496,6 +518,14 @@ impl App {
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
         // Keyboard users can have their pointer on an entirely different monitor.
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
+            if t.hwnd == self.link_host() {
+                if c == tray::Click::Right {
+                    self.open_menu(What::Menu(Menu::Smooth), at.monitor, at.x, at.y);
+                } else {
+                    self.open(What::Settings(Page::General), Some(at.monitor), None);
+                }
+                return;
+            }
             let point = |x: f32, y: f32| (screen.m.x + (x * screen.scale).round() as i32, screen.m.y + (y * screen.scale).round() as i32);
             let (x, y) = point(at.x, at.y);
             let ((left, top), (right, bottom)) = (point(at.from.x, at.from.y), point(at.from.right(), at.from.bottom()));

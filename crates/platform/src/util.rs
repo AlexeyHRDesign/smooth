@@ -41,7 +41,7 @@ pub fn data_dir() -> PathBuf {
         return p.into();
     }
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join(smooth_core::APP)
+    base.join("Smooth Fork")
 }
 
 pub fn now() -> i64 {
@@ -160,6 +160,57 @@ fn language_name(id: u16) -> String {
     let mut name = [0u16; 85];
     unsafe { windows::Win32::Globalization::LCIDToLocaleName(id as u32, Some(&mut name), 0) };
     text(&name)
+}
+/// The foreground thread can have a layout different from the shell's.
+pub fn keyboard_choices(target: isize) -> (isize, Vec<(isize, String)>) {
+    use windows::Win32::{
+        Globalization::{GetLocaleInfoW, LOCALE_SLOCALIZEDDISPLAYNAME},
+        UI::Input::KeyboardAndMouse::{GetKeyboardLayout, GetKeyboardLayoutList, HKL},
+    };
+    unsafe {
+        let thread = GetWindowThreadProcessId(hwnd(target), None);
+        let current = GetKeyboardLayout(thread).0 as isize;
+        let mut list = vec![HKL::default(); GetKeyboardLayoutList(None).max(0) as usize];
+        let n = GetKeyboardLayoutList(Some(&mut list)).max(0) as usize;
+        list.truncate(n);
+        let choices = list
+            .iter()
+            .map(|item| {
+                let key = item.0 as isize;
+                let id = key as u16;
+                let mut buf = [0u16; 128];
+                let mut label = if GetLocaleInfoW(id as u32, LOCALE_SLOCALIZEDDISPLAYNAME, Some(&mut buf)) > 0 { text(&buf) } else { language_name(id) };
+                if list.iter().filter(|k| k.0 as u16 == id).count() > 1 || label.is_empty() {
+                    label.push_str(&format!(" · {:08X}", key as u32));
+                }
+                (key, label)
+            })
+            .collect();
+        (current, choices)
+    }
+}
+
+pub fn request_layout(target: isize, layout: isize) -> bool {
+    if target == 0 || !keyboard_choices(target).1.iter().any(|(k, _)| *k == layout) {
+        return false;
+    }
+    unsafe { PostMessageW(Some(hwnd(target)), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(layout)).is_ok() }
+}
+pub fn keyboard_language() -> Option<String> {
+    use windows::Win32::UI::{
+        Input::KeyboardAndMouse::GetKeyboardLayout,
+        WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
+    };
+    let id = unsafe {
+        let thread = GetWindowThreadProcessId(GetForegroundWindow(), None);
+        if thread == 0 {
+            return None;
+        }
+        GetKeyboardLayout(thread).0 as usize as u16
+    };
+    let locale = language_name(id);
+    let language = locale.split('-').next()?;
+    (language.len() >= 2).then(|| language.chars().take(2).collect::<String>().to_ascii_uppercase())
 }
 /// The languages of the keyboards the user can switch between.
 pub fn typed_languages() -> Vec<String> {

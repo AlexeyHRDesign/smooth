@@ -1,7 +1,52 @@
-<p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
-<h1 align="center">Smooth</h1>
-<p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
-<p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
+# Smooth Fork · Personal HUD
+
+A Windows 11 taskbar for people who keep Claude and Codex open side by side. This fork identifies the providers on the bar, gives Start and its menu separate placement controls, and puts the keyboard picker one click away.
+
+![Demo taskbar with separate Claude and Codex counters, centered Start and keyboard indicator](docs/images/fork/bar.png)
+
+**Try it:** [Build on Windows](#getting-it), then run `smooth.exe --try` beside your existing taskbar. All fork previews below are English renders with sample data, not a real account or desktop.
+
+## What changed
+
+### Identify each limit without opening a panel
+
+Smooth already offered rings, numbers and names. **Logos** adds a provider mark inside each ring and a percentage beside it. The existing modes remain available.
+
+| Classic: Only rings | Fork: Logos |
+| --- | --- |
+| ![Two concentric rings without provider labels](docs/images/fork/ai-rings-before.png) | ![Claude 42% and Codex 19%, each identified by its logo](docs/images/fork/ai-rings.png) |
+
+Both previews come from the **same build and sample accounts** with different display modes. Reproduce the left with `smooth.exe --render ai-rings classic.png en scale=4`; for the right, add `logos` before `scale=4` and choose a different output filename.
+
+Turn on **Settings → AI limits → How much to show → Logos**. **What is left** and **What is used** switch the ring and number together. Click the island for account details. The fork includes 13 [provider marks](crates/shell/res/agents/SOURCE.md); an unknown provider uses a matching installed app icon or an initial. Marks are not new usage integrations: Claude and Codex already have local sources, and other providers can supply data through T3 Code or a [custom source](#limits-from-anywhere).
+
+| AI limits: **Logos** selected | Bar: Start placement and date options |
+| --- | --- |
+| ![AI display modes in settings](docs/images/fork/settings-ai.png) | ![Keyboard indicator, numeric date and Start placement controls](docs/images/fork/settings-bar.png) |
+
+### Place Start, switch keyboards and tune movement
+
+- **Start and date.** Center the Start button without moving its menu, or center both. Choose between weekday and day, or `MM/DD/YYYY`.
+- **Keyboard.** Click the two-letter indicator to switch installed layouts, or hide the indicator in **Settings → Bar**.
+- **Settings and tray.** Switching apps no longer closes settings. Drag its header to move it; the window buttons close, minimize and maximize/restore. Left-click Smooth’s tray icon for settings or right-click for shortcuts and **Quit**.
+
+| Click the keyboard indicator | Right-click the tray icon |
+| --- | --- |
+| ![Sample English and Russian keyboards in the layout picker](docs/images/fork/menu-layouts.png) | ![Smooth tray shortcuts and Quit](docs/images/fork/menu-smooth.png) |
+
+**Motion.** The motion branch supplied the wider hover response and panel springs. This fork adds **Settings → Appearance → Motion strength** to blend original Smooth and Motion behavior. The idle pill no longer displays the greeting.
+
+![Motion strength set to 0.65 between Smooth and Motion](docs/images/fork/settings-look.png)
+
+**Update isolation.** The fork uses a separate settings directory. Local builds can show upstream version news but cannot install upstream binaries; release builds accept updates only from their configured fork.
+
+### Credits
+
+- **Original Smooth:** [Szymon / @fursonek](https://github.com/fursonek) and the [Smooth contributors](https://github.com/fursonek/smooth) built the Windows shell, taskbar and underlying quota support.
+- **Motion fork:** [Mohamad Turk / @Darkmuzishn0001](https://github.com/Darkmuzishn0001), author of the [motion branch](https://github.com/Darkmuzishn0001/smooth/tree/motion). This fork starts from [`ab9a0f8`](https://github.com/Darkmuzishn0001/smooth/commit/ab9a0f80755fa83a2a381086c0819a2a3ae2c478), not necessarily the latest branch tip.
+- **Personal HUD changes:** AlexeyHRDesign. Provider artwork is from [Lobe Icons](crates/shell/res/agents/SOURCE.md); trademarks belong to their respective owners.
+
+## Original Smooth overview
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
@@ -112,7 +157,7 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest). It is one file:
+Build this fork with `cargo build --release --locked -p smooth-shell`. The standalone executable is `target/release/smooth.exe`.
 
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
@@ -124,17 +169,17 @@ The file is not signed, so Windows may warn about it the first time. To build it
 Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
 
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
-`%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand. They are only deleted if you say so.
+`%LOCALAPPDATA%\Smooth Fork`; `config.toml` can be edited by hand. They are only deleted if you say so.
 
 Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 
-**Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
+**For builds configured to install releases from this fork**, updates come from inside. When there is a new fork version, the pill says so; a click shows what is new, and *Update now* brings
 it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
 again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
 
-## What it costs
+## What it costs (upstream measurements)
 
-Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, December 2026:
+These are original Smooth measurements, not benchmarks of this fork. Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, December 2026:
 
 | | |
 |---|---|
@@ -156,7 +201,7 @@ else talks to the network only once you switch it on:
 
 | | |
 |---|---|
-| New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
+| New versions | nothing about you or your computer, to GitHub (the [original project](https://github.com/fursonek/smooth/releases) for upstream version information; the configured fork for fork releases) |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |

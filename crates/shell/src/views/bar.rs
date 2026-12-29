@@ -9,7 +9,7 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
-use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::i18n::{plural, span, tr};
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
@@ -38,7 +38,7 @@ const MORE: f32 = 0.45;
 const REACH: f32 = 130.0;
 /// Large icons grow less, or two of them would overlap. They are closest with the pointer between them.
 fn more(st: &State) -> f32 {
-    let between = Growth { all: 0.0, more: 1.0, reach: REACH, shift: 0.0 }.of(SLOT / 2.0);
+    let between = Growth { blend: 1.0, all: 0.0, more: 1.0, reach: REACH, shift: 0.0 }.of(SLOT / 2.0);
     ((SLOT / st.cfg.bar.icon_size - 1.0 - ALL) / between).clamp(0.0, MORE)
 }
 /// The size of the highlight around the largest icon.
@@ -47,7 +47,7 @@ fn largest(st: &State) -> f32 {
 }
 /// How much higher the island of the apps gets, so that the largest icon has as much room above as below.
 pub fn swell(st: &State) -> Option<f32> {
-    (st.cfg.bar.magnify && st.cfg.bar.swell).then(|| (largest(st) + below(st) * 2.0 - H).max(0.0))
+    (st.cfg.bar.magnify && st.cfg.bar.swell && st.motion_strength() > 0.0).then(|| (largest(st) + below(st) * 2.0 - H).max(0.0) * st.motion_strength())
 }
 /// How far that takes its lower edge down.
 pub fn down(st: &State) -> f32 {
@@ -57,12 +57,13 @@ pub fn down(st: &State) -> f32 {
 /// their island does too, the row moves so far that the largest one keeps its distance to the lower edge.
 pub fn growth(st: &State, k: f32) -> Growth {
     let rise = swell(st).map_or(0.0, |_| st.cfg.bar.icon_size * (ALL + more(st)) / 2.0);
-    Growth { all: ALL, more: more(st), reach: REACH * k, shift: (down(st) - rise) * k }
+    let t = st.motion_strength();
+    Growth { all: ALL * t, more: 0.4 + (more(st) - 0.4) * t, reach: REACH * k, shift: (down(st) - rise * t) * k, blend: t }
 }
 /// What the island of the apps has beside the first and the last of them: again as much as below.
 pub fn ends(st: &State) -> f32 {
     match swell(st) {
-        Some(_) => (below(st) + (largest(st) - SLOT) / 2.0).max(4.0).round(),
+        Some(_) => (5.0 + ((below(st) + (largest(st) - SLOT) / 2.0).max(4.0) - 5.0) * st.motion_strength()).round(),
         None => 5.0,
     }
 }
@@ -122,7 +123,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill(ctx.monitor) == Pill::Shot);
         // Without words on it, it says them when pointed at.
         s.tip = match i {
-            Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
+            Island::Ai if matches!(st.cfg.ai.detail, Detail::Rings | Detail::Logos) => Some(s.detail.clone()),
             Island::ShowDesktop => Some(s.label.clone()),
             _ => None,
         };
@@ -356,8 +357,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
             });
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
+            if st.cfg.bar.show_keyboard && !st.keyboard.is_empty() {
+                chunk(f, tr("Keyboard layout"), st.keyboard.clone(), Act::Layouts, &mut |f| {
+                    f.sized(&st.keyboard, "WW", 12.5, 600, c.text);
+                });
+            }
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
-                f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
+                f.text(&day.bar_date(st.cfg.bar.numeric_date), 13.0, 400, c.dim);
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
@@ -437,7 +443,21 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let shown = cfg.shown(v);
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
-                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
+                if cfg.detail == Detail::Logos {
+                    f.add(26.0, |ui, r| {
+                        ui.p.ring(r.cx(), r.cy(), 11.6, 2.4, shown, load_color(&c, v), load_track(&c, v));
+                        let name = if p.maker.is_empty() { &p.name } else { &p.maker };
+                        let key = smooth_core::usage::logo_key(name, c.dark);
+                        let icon = key.as_deref().and_then(|k| st.icon(k)).or_else(|| st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(name)).and_then(|a| st.icon(&a.id)));
+                        if let Some(icon) = icon {
+                            ui.p.image_fit(&icon, r.center(16.0, 16.0), 1.0);
+                        } else {
+                            ui.center(&name.chars().next().unwrap_or('?').to_uppercase().to_string(), r, 11.0, 600, c.text);
+                        }
+                    });
+                } else {
+                    f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
+                }
                 f.gap(7.0);
                 if cfg.detail == Detail::Names {
                     f.text(&p.name, 12.5, 400, c.dim);
@@ -511,16 +531,21 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     // They touch, so that there is always one with the highlight.
     let spot = |r: Rect| r.center(SLOT, 34.0);
     f.gap(ends(st));
-    f.add(SLOT, |ui, r| {
-        ui.out.sprites.push(Sprite { key: START.into(), r: place(r), draw: Drawn::Mark, magnify: true });
-        let s = ui.spot(spot(r), tr("Start"), round, Act::Toggle(What::Start));
-        s.hug = Some(hug(r));
-        s.alt = Act::Open(What::Menu(Menu::Power));
-        s.pic = Some(START.into());
-    });
+    let start = |f: &mut Flow| {
+        f.add(SLOT, |ui, r| {
+            ui.out.sprites.push(Sprite { key: START.into(), r: place(r), draw: Drawn::Mark, magnify: true });
+            let s = ui.spot(spot(r), tr("Start"), round, Act::Toggle(What::Start));
+            s.hug = Some(hug(r));
+            s.alt = Act::Open(What::Menu(Menu::Power));
+            s.pic = Some(START.into());
+        })
+    };
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
-    for t in &tasks[..n] {
+    for (index, t) in tasks[..n].iter().enumerate() {
+        if index == ctx.start_slot {
+            start(f);
+        }
         f.add(SLOT, |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
@@ -553,9 +578,17 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, (r.bottom() - below(st) / 2.0 - 1.7).min(r.bottom() - 4.2), w, 2.6), draw: Drawn::Dot(col), magnify: false });
+                ui.out.sprites.push(Sprite {
+                    key: format!("dot:{}", t.id),
+                    r: rect(r.cx() - w / 2.0, (r.bottom() - below(st) / 2.0 - 1.7).min(r.bottom() - 4.2), w, 2.6),
+                    draw: Drawn::Dot(col),
+                    magnify: false,
+                });
             }
         });
+    }
+    if ctx.start_slot >= n {
+        start(f);
     }
     if n < tasks.len() {
         f.add(SLOT, |ui, r| {
@@ -606,13 +639,7 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 fn pill(f: &mut Flow, st: &State, monitor: isize) {
     let c = f.c;
     match st.pill(monitor) {
-        Pill::Idle => {
-            f.gap(18.0);
-            f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
-            f.gap(9.0);
-            f.text(&greeting(st), 13.5, 600, c.text);
-            f.gap(20.0);
-        }
+        Pill::Idle => {}
         Pill::Agents => {
             let list = st.busy_agents();
             let Some(a) = list.first() else { return };

@@ -35,7 +35,7 @@ choice!(
 );
 choice!(
     /// How much of the AI limits the bar shows: only rings, one inside the other, or also words.
-    Detail { Rings, Numbers, Names }
+    Detail { Rings, Numbers, Names, Logos }
 );
 choice!(
     /// Which news of the agents in T3 Code the pill tells: none, only when one cannot go on alone, or also when one is done.
@@ -176,6 +176,7 @@ pub struct Look {
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
+    pub motion_strength: u8,
     pub marquee: bool,
     pub album_colour: bool,
 }
@@ -190,6 +191,10 @@ pub struct Bar {
     pub apps_on: AppsOn,
     /// Islands that only the main screen shows.
     pub main_only: Vec<Island>,
+    pub center_start: bool,
+    pub center_menu: bool,
+    pub numeric_date: bool,
+    pub show_keyboard: bool,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
@@ -334,6 +339,7 @@ impl Default for Look {
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
+            motion_strength: 100,
             marquee: true,
             album_colour: true,
         }
@@ -348,6 +354,10 @@ impl Default for Bar {
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             main_only: vec![],
+            center_start: false,
+            center_menu: false,
+            numeric_date: false,
+            show_keyboard: true,
             floating_panels: false,
             hide: Hide::Never,
             reserve_space: true,
@@ -465,6 +475,7 @@ impl Config {
         let mut seen = std::collections::HashSet::from([Island::Pill]);
         self.bar.main_only.retain(|i| seen.insert(*i));
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.motion_strength = self.look.motion_strength.min(100);
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -489,6 +500,24 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compact_counters_and_layout_visibility() {
+        assert!(Config::parse("").bar.show_keyboard);
+        let c = Config::parse("[bar]\nshow_keyboard=false\n[ai]\ndetail='logos'");
+        assert_eq!(c.ai.detail, Detail::Logos);
+        assert!(!c.bar.show_keyboard);
+        assert_eq!(Config::parse(&toml::to_string(&c).unwrap()), c);
+    }
+    #[test]
+    fn fork_options_round_trip() {
+        let old = Config::parse("[bar]\nall_screens=true");
+        assert_eq!(old.look.motion_strength, 100);
+        assert!(!old.bar.center_start && !old.bar.center_menu && !old.bar.numeric_date);
+        let c = Config::parse("[look]\nmotion_strength=42\n[bar]\ncenter_start=true\ncenter_menu=false\nnumeric_date=true");
+        assert_eq!(c.look.motion_strength, 42);
+        assert!(c.bar.center_start && !c.bar.center_menu && c.bar.numeric_date);
+        assert_eq!(Config::parse(&toml::to_string(&c).unwrap()), c);
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

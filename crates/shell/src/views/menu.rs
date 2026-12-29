@@ -86,6 +86,14 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
+        Menu::Layouts(target, current, choices) => choices.iter().map(|(key, label)| i(if key == current { g::CHECK } else { NONE }, label, Act::SwitchLayout(*target, *key))).collect(),
+        Menu::Smooth => vec![
+            i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+            i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
+            i(g::BOLT, tr("AI limits"), Act::Open(What::Settings(Page::Ai))),
+            None,
+            i(g::CLOSE, tr("Quit"), Act::Quit),
+        ],
         Menu::Bar => {
             let mut v = vec![];
             if st.update.newer().is_some() {

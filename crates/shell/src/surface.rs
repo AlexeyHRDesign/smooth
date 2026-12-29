@@ -329,7 +329,7 @@ impl Page {
     fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {
         let k = cx.scale;
         let p = px(at, k);
-        self.glides = !matches!(w, What::Island(_));
+        self.glides = cx.st.motion_strength() == 0.0 || !matches!(w, What::Island(_));
         if (p.w, p.h) != (self.size.w, self.size.h) {
             self.size = p;
             glass.pin(&self.root, p.w, p.h, &self.slide)?;
@@ -538,7 +538,8 @@ impl Page {
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                     }
                     if fresh && s.magnify {
-                        holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: r.h / 2.0, Z: 0.0 })?;
+                        let base = self.ground(cx, r.h);
+                        holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: base + (r.h / 2.0 - base) * cx.st.motion_strength(), Z: 0.0 })?;
                         if cx.st.cfg.bar.magnify && !cx.motion.reduced {
                             cx.lens.attach(&holder.cast()?, views::bar::growth(cx.st, k))?;
                         }
@@ -713,7 +714,7 @@ impl Page {
     pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
         let k = cx.scale;
         let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.hug.unwrap_or(s.r), s.glow?))));
-        let hug = p.and_then(|p| self.spot(p)?.hug).filter(|_| cx.st.cfg.bar.magnify && !cx.motion.reduced);
+        let hug = p.and_then(|p| self.spot(p)?.hug).filter(|_| cx.st.motion_strength() > 0.0 && cx.st.cfg.bar.magnify && !cx.motion.reduced);
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
         // Within a list the highlight slides, across the page it does not.
         let glides = self.glides;
@@ -912,7 +913,19 @@ impl Surface {
         }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, cx.ctx.monitor, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], slides: false, owed: 0, cut: None, owner: r.cx(), rect: r };
+        let mut s = Surface {
+            what: what.clone(),
+            key: views::key(cx.st, cx.ctx.monitor, what),
+            swapped: false,
+            page: Page::new(cx, &glass)?,
+            glass,
+            old: vec![],
+            slides: false,
+            owed: 0,
+            cut: None,
+            owner: r.cx(),
+            rect: r,
+        };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
@@ -940,7 +953,10 @@ impl Surface {
             self.page.paint(cx, &self.glass, what, r, true)?;
         } else if change == views::Change::Page {
             self.key = key;
-            let turn = turn.filter(|_| !cx.motion.reduced);
+            let turn = turn.filter(|_| !cx.motion.reduced && cx.st.motion_strength() > 0.0).map(|mut t| {
+                t.spring.omega *= 2.0 - cx.st.motion_strength();
+                t
+            });
             let ring = self.page.ring.as_ref().filter(|_| turn.is_none()).and_then(|f| f.at());
             let mut next = Page::new(cx, &self.glass)?;
             // The selection frame crosses over from the old page.
@@ -994,7 +1010,11 @@ impl Surface {
     }
     /// What is still to be painted, once nothing slides any more.
     pub fn owed(&mut self) -> u32 {
-        if self.slides { 0 } else { std::mem::take(&mut self.owed) }
+        if self.slides {
+            0
+        } else {
+            std::mem::take(&mut self.owed)
+        }
     }
     /// All pages hang together like a strip of film. The next one is put at the end of it, and the whole
     /// strip moves until that one is in its place. Turning round halfway needs nothing special then.

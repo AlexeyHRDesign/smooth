@@ -170,6 +170,22 @@ pub struct Pair {
     /// by a part of the way its height goes.
     pub heave: Option<Push>,
 }
+impl Pair {
+    pub fn blend(self, original: Option<Spring>, amount: f32) -> Self {
+        if amount <= 0.0 {
+            return original.into();
+        }
+        if amount >= 1.0 {
+            return self;
+        }
+        let scale = |mut p: Push| {
+            p.by *= amount;
+            p
+        };
+        let path = |p: Path| Path { main: original.zip(p.main).map(|(a, b)| Spring::new(a.omega + (b.omega - a.omega) * amount, a.zeta + (b.zeta - a.zeta) * amount)), push: p.push.map(scale) };
+        Self { across: path(self.across), down: path(self.down), heave: self.heave.map(scale) }
+    }
+}
 impl From<Option<Spring>> for Pair {
     fn from(main: Option<Spring>) -> Self {
         let p = Path { main, push: None };
@@ -520,7 +536,11 @@ mod tests {
             x.push(t0, p.unwrap(), way);
             let v: Vec<f32> = (0..1500).map(|i| x.value(t0 + Duration::from_millis(i))).collect();
             assert!(v[0].abs() < 0.01 && v[1499].abs() < 0.05);
-            if way > 0.0 { most(&v) } else { least(&v) }
+            if way > 0.0 {
+                most(&v)
+            } else {
+                least(&v)
+            }
         };
         // Drawn: 10.7 and 4.8 for an island that is 62 high. Here it is 46, whatever comes out of it.
         for high in [362.5, 500.0, 800.0] {
@@ -588,6 +608,14 @@ mod tests {
         assert_eq!(none.close((-212.0, 340.0), (-362.0, 62.0)), Pair::default());
     }
     /// Closed and opened again at any moment: no jump in place or speed, and no wild swings.
+    #[test]
+    fn original_and_motion_endpoints() {
+        let m = Motion::default();
+        let p = m.open(410.0, 550.0);
+        assert_eq!(p.blend(m.panel(), 0.0), Pair::from(m.panel()));
+        assert_eq!(p.blend(m.panel(), 1.0), p);
+        assert_ne!(p.blend(m.panel(), 0.5), p);
+    }
     #[test]
     fn opening_can_be_interrupted() {
         let m = Motion::default();

@@ -22,15 +22,30 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let here = |i: &&Island| st.on_screen(**i, ctx.monitor) || grown.is_some_and(|g| g.0 == **i);
     let mut items: Vec<_> = order.iter().filter(here).map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
-    items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    items.retain(|i| match i.kind {
+        Island::Tray => i.w > 0.0,
+        Island::Pill => i.w > 0.0 || grown.is_some_and(|g| g.0 == Island::Pill),
+        _ => true,
+    });
     // The apps take what the others leave.
+    ctx.start_slot = 0;
+    let mut anchor = false;
     let apps = items.iter().any(|i| i.kind == Island::Apps);
     let n = if apps { st.tasks_on(ctx.monitor).len() } else { 0 };
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
         let (least, room) = (if apps { bar::ends(st) * 2.0 + bar::SLOT } else { 0.0 }, ctx.w - MARGIN * 2.0 - others);
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
-        if ctx.apps >= n.min(4) && room >= least {
+        if st.cfg.bar.center_start && apps {
+            let at = items.iter().position(|i| i.kind == Island::Apps).unwrap();
+            let side = |list: &[Item<Island>]| (ctx.w - least) / 2.0 - MARGIN - list.iter().map(|i| i.w + GAP).sum::<f32>();
+            if let Some((shown, start)) = smooth_core::layout::centered_apps(n, bar::SLOT, side(&items[..at]), side(&items[at + 1..])) {
+                ctx.apps = shown;
+                ctx.start_slot = start;
+                anchor = true;
+                break;
+            }
+        } else if ctx.apps >= n.min(4) && room >= least {
             break;
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first.
@@ -52,6 +67,13 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         }
         room
     });
+    if anchor {
+        let apps = placed.iter().find(|p| p.kind == Island::Apps).unwrap();
+        let shift = ctx.w / 2.0 - apps.x - bar::ends(st) - (ctx.start_slot as f32 + 0.5) * bar::SLOT;
+        for p in &mut placed {
+            p.x += shift;
+        }
+    }
     if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
@@ -106,6 +128,9 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
+pub fn centered(ctx: Ctx, s: (f32, f32)) -> Rect {
+    rect((ctx.w - s.0) / 2.0, (ctx.h - s.1) / 2.0, s.0, s.1)
+}
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
@@ -116,7 +141,7 @@ mod tests {
     use smooth_compose::Gfx;
     fn screen(w: f32, h: f32) -> (Ctx, State) {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
+        (Ctx { start_slot: 0, apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
@@ -155,7 +180,7 @@ mod tests {
             for grown in [None, Some((Island::Pill, (456.0, 700.0))), Some((Island::Status, (384.0, 500.0))), Some((Island::Memory, (340.0, 420.0)))] {
                 let (mut ctx, st) = screen(w, h);
                 let v = islands(&st, &sh, &mut ctx, grown);
-                assert!(v.iter().any(|i| i.0 == Island::Pill));
+                assert_eq!(v.iter().any(|i| i.0 == Island::Pill), grown.is_some_and(|g| g.0 == Island::Pill));
                 if let Some((i, s)) = grown {
                     let r = v.iter().find(|x| x.0 == i).unwrap().1;
                     assert_eq!((r.w, r.h), s);
@@ -175,12 +200,11 @@ mod tests {
         st.cfg.bar.main_only = Island::ALL.iter().copied().filter(|i| *i != Island::Pill).collect();
         let kinds = |v: Vec<(Island, Rect)>| v.into_iter().map(|i| i.0).collect::<Vec<_>>();
         let v = islands(&st, &sh, &mut ctx, None);
-        assert!((v[0].1.cx() - ctx.w / 2.0).abs() <= 1.0);
-        assert_eq!(kinds(v), [Island::Pill]);
+        assert!(kinds(v).is_empty());
         // The switches can still be opened there, and then their island is there too.
         let v = islands(&st, &sh, &mut ctx, Some((Island::Status, (384.0, 500.0))));
         assert_eq!(v.iter().find(|i| i.0 == Island::Status).map(|i| (i.1.w, i.1.h)), Some((384.0, 500.0)));
-        assert_eq!(v.len(), 2);
+        assert_eq!(v.len(), 1);
         ctx.monitor = 1;
         assert_eq!(islands(&st, &sh, &mut ctx, None), other, "the main screen keeps everything");
     }
@@ -205,6 +229,21 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+    #[test]
+    fn centered_start_keeps_its_place_with_asymmetric_widgets() {
+        let sh = shared();
+        for w in [1080.0, 1366.0, 1920.0] {
+            let (mut ctx, mut st) = screen(w, 900.0);
+            st.cfg.bar.center_start = true;
+            let v = islands(&st, &sh, &mut ctx, None);
+            let apps = v.iter().find(|i| i.0 == Island::Apps).unwrap().1;
+            assert_eq!(apps.x + bar::ends(&st) + (ctx.start_slot as f32 + 0.5) * bar::SLOT, w / 2.0);
+            assert!(v.windows(2).all(|p| p[0].1.right() + GAP <= p[1].1.x));
+            assert!(!v.iter().any(|p| p.0 == Island::Pill));
+            let menu = centered(ctx, (640.0, 610.0));
+            assert_eq!((menu.cx(), menu.cy()), (w / 2.0, 450.0));
         }
     }
     #[test]
@@ -253,7 +292,7 @@ mod tests {
         for w in [1920.0, 1366.0, 1080.0, 800.0] {
             let mut ctx = screen(w, 900.0).0;
             let v = islands(&st, &sh, &mut ctx, None);
-            for must in [Island::Pill, Island::Status, Island::Apps] {
+            for must in [Island::Status, Island::Apps] {
                 assert!(v.iter().any(|i| i.0 == must), "{must:?} on {w}");
             }
             let (first, last) = (v[0].1, v[v.len() - 1].1);

@@ -10,7 +10,20 @@ pub struct Date {
     pub d: u8,
 }
 
+#[test]
+fn numeric_bar_date() {
+    assert_eq!(Date { y: 2026, m: 12, d: 27 }.bar_date(true), "12/27/2026");
+    assert_eq!(Date { y: 2026, m: 1, d: 2 }.bar_date(true), "01/02/2026");
+}
+
 impl Date {
+    pub fn bar_date(self, numeric: bool) -> String {
+        if numeric {
+            format!("{:02}/{:02}/{:04}", self.m, self.d, self.y)
+        } else {
+            format!("{} {}", crate::i18n::weekday_short(self.weekday()), self.d)
+        }
+    }
     pub fn new(y: i32, m: u8, d: u8) -> Self {
         Self { y, m, d }
     }

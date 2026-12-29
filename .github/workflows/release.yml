@@ -6,6 +6,7 @@ on:
 permissions: {}
 
 env:
+  SMOOTH_FORK_REPO: ${{ github.repository }}
   TAG: ${{ github.ref_name }}
 
 jobs:
