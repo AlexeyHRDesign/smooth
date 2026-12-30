@@ -644,6 +644,9 @@ impl Overlay {
             s.update(&cx, &p.what, r, dirty, None, None)?;
         } else {
             let s = Surface::new(&cx, &self.style, (self.m.w as f32, self.m.h as f32), &p.what, r, (0.5, 0.5))?;
+            // The native window fits the glass exactly. Its bounds would crop the
+            // overlay shadow to a square patch outside each rounded corner.
+            s.glass.flat()?;
             host.root.Children()?.InsertAtTop(&s.glass.root)?;
             s.glass.show()?;
             self.settings = Some(s);

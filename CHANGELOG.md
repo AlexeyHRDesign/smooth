@@ -3,6 +3,36 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.2
+
+Personal HUD 0.7.2 brings the changes in [Smooth 0.7.0 and 0.7.1](https://github.com/fursonek/smooth/blob/v0.7.1/CHANGELOG.md) into the fork. [fursonek](https://github.com/fursonek) created Smooth. The animations come from [Mohamad Turk’s Motion branch](https://github.com/Darkmuzishn0001/smooth/tree/motion).
+
+### Fixed in Personal HUD
+
+- The rounded corners of Settings now show the desktop cleanly. The window used to cut the panel shadow into four square patches. Other panels keep their shadows.
+- Your previous Start menu position, numeric date and keyboard visibility carry over from Personal HUD 0.6.0.
+
+### Personal HUD features
+
+- Settings stays open when you switch apps. Drag the header, minimize, maximize or restore the window. Left-click the tray icon for Settings or right-click for shortcuts and Quit.
+- Adjust Motion strength from 0 to 1 for panel transitions and hover animations. Keep the pill hidden while idle and choose which islands appear on other screens.
+- Center the Start button independently of where the menu opens. Choose MM/DD/YYYY for the date and click the keyboard indicator to change layouts.
+- Show logos for 13 AI providers with percentages beside the rings. Choose used or remaining quota.
+- Personal HUD keeps its own settings and downloads updates only from AlexeyHRDesign/smooth. You can still read news from the original project.
+
+### From Smooth 0.7.0 and 0.7.1
+
+- Place the bar vertically, arrange islands per screen and use a single glass strip. The Windows taskbar stays hidden more reliably on secondary displays.
+- Search Settings, import or export preferences and choose from 40 languages, including right-to-left layouts.
+- Organize Start with folders, jump through apps by letter and choose the menu size and position. Use virtual desktops, app badges, progress indicators, drag and drop, touch controls and more Alt+Tab options.
+- See battery percentages, Bluetooth device batteries, GPU activity and compact meters. Show lyrics, completed downloads, Caps Lock and event reminders in the pill.
+- Read text from images, create QR codes for links and keep clipboard history encrypted on disk. Open the calendar, stopwatch and hourly forecast.
+- Notifications appear promptly again. Clicking a Discord notification or one from many other Electron apps opens the relevant conversation.
+
+### Getting started
+
+Download smooth.exe for Windows x64. Run `smooth.exe --try` to preview it alongside the Windows taskbar. If upgrading manually, quit Smooth from the tray and replace the existing EXE in place to keep the same startup path.
+
 ## 0.7.1
 
 ### Personal HUD

@@ -8,7 +8,9 @@ A Windows 11 taskbar for people who keep Claude and Codex open side by side. Thi
 
 **Try it** — [Build on Windows](#getting-it), then run `smooth.exe --try` beside your existing taskbar. All fork previews use English and sample data.
 
-## What changed in 0.7.1
+## What changed in Personal HUD 0.7.2
+
+Settings now has clean rounded corners. The square patches of shadow are gone, and floating panels keep their shadows. See the [release notes](CHANGELOG.md#072) for the full update.
 
 [The upstream changelog](https://github.com/fursonek/smooth/blob/v0.7.1/CHANGELOG.md) covers both updates since 0.6.0. Version 0.7.0 added vertical bars, Start folders, settings search and per-screen layouts. Version 0.7.1 fixes late notifications and opens the relevant conversation when you click a Discord notification.
 
