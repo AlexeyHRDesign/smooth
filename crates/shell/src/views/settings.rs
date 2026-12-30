@@ -45,9 +45,15 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = ui.p.area();
     let mut nav = a.cut_left(NAV).inset(12.0, 14.0);
     let mut top = nav.cut_top(46.0);
-    top.cut_left(8.0);
-    mark(ui, top.cut_left(22.0).center(20.0, 20.0));
+    top.cut_left(5.0);
+    for (label, action, color) in [(tr("Close"), Act::Close, 0xff5f57), (tr("Minimise"), Act::ResizeSettings(true), 0xffbd2e), (tr("Maximise or restore"), Act::ResizeSettings(false), 0x28c840)] {
+        let r = top.cut_left(24.0).center(22.0, 22.0);
+        ui.spot(r, label, 11.0, action);
+        ui.p.circle(r.cx(), r.cy(), 6.5, smooth_core::color::rgb(color));
+    }
     top.cut_left(10.0);
+    mark(ui, top.cut_left(22.0).center(20.0, 20.0));
+    top.cut_left(8.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
     nav.cut_top(4.0);
     ui.field(nav.cut_top(34.0), Field::Find, tr("Find a setting"), Some(g::SEARCH), 13.0);
@@ -66,14 +72,13 @@ pub fn draw(ui: &mut Ui, p: Page) {
         ui.p.icon(gl, q.cut_left(18.0), 15.0, if on { c.accent } else { c.dim });
         q.cut_left(11.0);
         ui.text(name, q, 13.0, if on { 600 } else { 400 }, c.text);
-        if x == Page::About && ui.st.update.newer().is_some() {
+        if x == Page::About && (ui.st.update.newer().is_some() || ui.st.update.upstream_newer()) {
             ui.p.circle(r.right() - 14.0, r.cy(), 3.5, c.accent);
         }
     }
     ui.p.fill(rect(a.x, a.y + 16.0, 1.0, a.h - 32.0), 0.0, c.line);
     let mut a = a.inset(26.0, 16.0);
-    let mut head = a.cut_top(42.0);
-    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    let head = a.cut_top(42.0);
     ui.text(if finding { tr("Find a setting") } else { page(p).1 }, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
@@ -307,8 +312,15 @@ pub fn at_rest() -> [(AtRest, &'static str); 6] {
 }
 
 /// How much of the limits the bar can show.
-pub fn details() -> [(Detail, &'static str); 5] {
-    [(Detail::Rings, tr("Only rings")), (Detail::Apart, tr("A ring for each account")), (Detail::Numbers, tr("Numbers")), (Detail::Marks, tr("Symbols too")), (Detail::Names, tr("Names too"))]
+pub fn details() -> [(Detail, &'static str); 6] {
+    [
+        (Detail::Rings, tr("Only rings")),
+        (Detail::Apart, tr("A ring for each account")),
+        (Detail::Numbers, tr("Numbers")),
+        (Detail::Marks, tr("Symbols too")),
+        (Detail::Names, tr("Names too")),
+        (Detail::Logos, tr("Logos")),
+    ]
 }
 
 pub fn island_name(i: Island) -> &'static str {
@@ -359,6 +371,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.animations",
             "look.style",
             "look.speed",
+            "look.motion_strength",
             "look.marquee",
             "look.saving",
             "look.album_colour",
@@ -380,6 +393,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.scrolling",
         ],
         Page::Islands => &[
+            "bar.main_only",
             "bar.order",
             "bar.left",
             "bar.right",
@@ -414,6 +428,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Apps => &[
             "bar.icon_size",
             "bar.magnify",
+            "bar.swell",
+            "bar.center_start",
             "bar.growth",
             "bar.hop",
             "bar.round_icons",
@@ -616,6 +632,8 @@ fn look(l: &mut List) {
         return;
     }
     l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
+    let strength = cfg.look.motion_strength as f32 / 100.0;
+    l.amount(tr("Motion strength"), &format!("{strength:.2}"), strength, Slide::MotionStrength);
     l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
     l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
 }
@@ -811,6 +829,13 @@ fn islands(l: &mut List) {
             l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
         }
     }
+    if cfg.bar.all_screens {
+        l.section(tr("On the other screens"));
+        for i in cfg.bar.islands().filter(|i| *i != Island::Pill) {
+            let on = !cfg.bar.main_only.contains(&i);
+            l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.main_only.push(i) } else { c.bar.main_only.retain(|x| *x != i) })));
+        }
+    }
     // On an upright bar there is only room for the compact form.
     if Island::ALL.iter().any(|i| i.meter() && cfg.bar.zone(*i).is_some()) && !cfg.bar.edge.upright() {
         l.pick(
@@ -940,6 +965,13 @@ fn apps(l: &mut List) {
     l.section(tr("Icons of the apps"));
     let size = cfg.bar.icon_size;
     l.amount(tr("App icon size"), &format!("{} px", size as u32), (size - Bar::ICON_SIZE_MIN) / (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN), Slide::IconSize);
+    l.toggle(tr("Center Start button"), "", cfg.bar.center_start, |c| {
+        c.bar.center_start ^= true;
+        if c.bar.center_start {
+            c.bar.put(Island::Apps, Some(Zone::Middle));
+        }
+    });
+    l.toggle(tr("Grow the island with its icons"), "", cfg.bar.swell, |c| c.bar.swell ^= true);
     l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
     if cfg.bar.magnify {
         let v = (cfg.bar.growth - Bar::GROWTH_MIN) / (Bar::GROWTH_MAX - Bar::GROWTH_MIN);
@@ -1364,16 +1396,24 @@ fn about(l: &mut List) {
     let cfg = &st.cfg;
     l.section(smooth_core::APP);
     let u = &st.update;
-    let title = format!("{} {}", tr("Version"), Version::own());
+    let title = format!("Smooth Fork · {} {}", tr("Version"), Version::own());
     let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
     match (&u.stage, u.newer()) {
         (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
         (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
         (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
         (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
+        (Stage::Rest, None) if smooth_core::release::fork().is_none() => l.button(&title, tr("Local build"), tr("Look again"), Act::LookForUpdate),
         (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
         (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
     }
+    let original = match u.upstream {
+        _ if u.upstream_failed => tr("GitHub does not answer").to_string(),
+        Some(v) if u.upstream_newer() => tr("Smooth {} is here").replace("{}", &v.to_string()),
+        Some(v) => format!("{} {v}", tr("Version")),
+        None => String::new(),
+    };
+    l.button("fursonek/smooth", &original, tr("What's New"), Act::Url(smooth_core::release::CHANGELOG.into()));
     l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
     l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
     l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);

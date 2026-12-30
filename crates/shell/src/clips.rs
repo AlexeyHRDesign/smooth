@@ -405,6 +405,8 @@ impl App {
         let away = !self.motion.flight().is_zero();
         let until = now + Duration::from_secs(self.st.cfg.alerts.seconds as u64) + self.motion.flight();
         self.st.shot = Some(Shot { id, until, away });
+        self.to.notes(smooth_platform::notify::Cmd::Look);
+        self.hush_shots();
         self.flight = away.then(|| Flight { picture: b, at: self.pointer(), width: 230.0, fresh: true });
         self.dirty |= topic::PILL | topic::NOTES;
     }
@@ -461,6 +463,14 @@ impl App {
     pub fn told_by_shot(&self, aumid: &str) -> bool {
         aumid.starts_with(SNIPPING) && self.shots.recent(Instant::now())
     }
+    /// Take back what the Snipping Tool has just told Windows about it.
+    pub fn hush_shots(&mut self) {
+        let since = util::now() - 5;
+        let told: Vec<u32> = self.st.notes.iter().filter(|n| n.at >= since && self.told_by_shot(&n.aumid)).map(|n| n.id).collect();
+        for id in told {
+            self.dismiss(id);
+        }
+    }
     pub fn draw_on(&mut self, path: String) {
         self.expect();
         self.close(false);
@@ -499,7 +509,7 @@ impl App {
                     p.stroke(a, 12.0, 1.0, st.pal.line);
                 }
                 None => {
-                    let mut ui = Ui::new(p, st, crate::ui::Ctx { apps: 0, monitor, w, h });
+                    let mut ui = Ui::new(p, st, crate::ui::Ctx { start_slot: 0, apps: 0, monitor, w, h });
                     let c = ui.c;
                     ui.plate(a, 13.0, if c.dark { smooth_core::color::rgb(0x26262b) } else { smooth_core::color::rgb(0xf6f6f8) });
                     let mut r = a.inset(7.0, 7.0);

@@ -143,6 +143,12 @@ impl App {
                     self.open(w, Some(at.monitor), from)
                 }
             }
+            Act::ResizeSettings(minimise) => {
+                if let Some(window) = self.screen(at.monitor).and_then(|s| s.preferences()) {
+                    window.resize(minimise);
+                }
+            }
+            Act::Close if at.slot == Slot::Settings => self.close_settings(),
             Act::Close => self.close(true),
             // The menu has the keyboard at the moment.
             Act::Keyboard(id) => self.type_with(if self.before != 0 { self.before } else { wins::foreground() }, id),
@@ -912,7 +918,7 @@ impl App {
             self.close(true);
         }
     }
-    fn dismiss(&mut self, id: u32) {
+    pub fn dismiss(&mut self, id: u32) {
         // Windows may have filed the message of a tray icon under a number of its own.
         let shown = self.st.toast.as_ref().map(|t| &t.note).filter(|n| n.id == 0 && id == 0);
         if let Some(filed) = shown.and_then(|c| self.st.notes.iter().find(|n| self.st.same_message(c, n))).map(|n| n.id) {
@@ -931,6 +937,14 @@ impl App {
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
         // Keyboard users can have their pointer on an entirely different monitor.
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
+            if t.hwnd == self.link_host() {
+                if c == tray::Click::Right {
+                    self.open_menu(What::Menu(Menu::Smooth), at.monitor, at.x, at.y);
+                } else {
+                    self.open(What::Settings(Page::General), Some(at.monitor), None);
+                }
+                return;
+            }
             let mut point = (at.x, at.y);
             if screen.edge.upright() && matches!(at.slot, Slot::Bar(_)) {
                 // Programs open their menus at that point, above or below it. This way it is beside the bar.

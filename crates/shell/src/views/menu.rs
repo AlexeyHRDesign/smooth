@@ -49,6 +49,13 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false });
     match m {
+        Menu::Smooth => vec![
+            i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+            i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
+            i(g::BOLT, tr("AI limits"), Act::Open(What::Settings(Page::Ai))),
+            None,
+            i(g::CLOSE, tr("Quit"), Act::Quit),
+        ],
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, ctx.monitor).len();

@@ -4,7 +4,7 @@
 use crate::jobs::{Link, Msg};
 use crate::{guard, win};
 use smooth_core::i18n::tr;
-use smooth_core::release::{self, Memory, Release, LARGEST, REPO};
+use smooth_core::release::{self, Memory, Release, LARGEST, UPSTREAM};
 use smooth_core::store;
 use smooth_platform::util::{sha256, thread};
 use smooth_platform::web;
@@ -24,7 +24,7 @@ pub enum Answer {
 
 /// What is remembered between two runs.
 pub fn memory_file() -> PathBuf {
-    crate::app::file("update.json")
+    crate::app::file("fork-update.json")
 }
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
@@ -46,12 +46,29 @@ pub fn clean_beside(exe: &Path) {
     }
 }
 
+/// GitHub shows a private repository only to those who have signed in, and `gh` has, if it is there.
+/// Smooth itself never sees a password or a token.
+fn gh(args: &[&str]) -> Option<Vec<u8>> {
+    let out = Command::new("gh").arg("api").args(args).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
 pub fn look(link: &Link) {
     let link = link.clone();
     thread("update", move || {
-        link.send(Msg::Release(match web::get(&format!("https://api.github.com/repos/{REPO}/releases/latest")) {
-            Ok(t) => release::read(&t).map_or(Answer::Nothing, Answer::Newest),
-            Err(e) if web::missing(&e) => Answer::Nothing,
+        let upstream = web::get(&format!("https://api.github.com/repos/{UPSTREAM}/releases/latest")).ok().and_then(|text| release::upstream_version(&text));
+        link.send(Msg::Upstream(upstream));
+        let Some(repo) = release::fork() else {
+            link.send(Msg::Release(if upstream.is_some() { Answer::Nothing } else { Answer::Silence }));
+            return;
+        };
+        let path = format!("repos/{repo}/releases/latest");
+        let text = match web::get(&format!("https://api.github.com/{path}")) {
+            Err(e) if web::missing(&e) => Ok(gh(&[&path]).map(|b| String::from_utf8_lossy(&b).into_owned())),
+            r => r.map(Some),
+        };
+        link.send(Msg::Release(match text {
+            Ok(t) => t.and_then(|t| release::read(&t)).map_or(Answer::Nothing, Answer::Newest),
             Err(_) => Answer::Silence,
         }));
     });
@@ -66,6 +83,9 @@ pub fn fetch(link: &Link, r: Release, trial: bool) {
     });
 }
 fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
+    if !release::fork().is_some_and(|repo| r.from_repo(repo)) {
+        return Err(tr("What arrived is not what was published").into());
+    }
     let mut told = 0;
     let part = |n: usize| {
         let p = (n as u64 * 100 / r.size.max(1)).min(100);
@@ -74,7 +94,13 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
             link.send(Msg::Fetched(p as f32 / 100.0));
         }
     };
-    let b = web::fetch(&r.url, LARGEST as usize, part).map_err(|e| e.message())?;
+    let b = match web::fetch(&r.url, LARGEST as usize, part) {
+        Err(e) if web::missing(&e) => {
+            let path = r.api.strip_prefix("https://api.github.com/").unwrap_or(&r.api);
+            gh(&["-H", "Accept: application/octet-stream", path]).ok_or(e.message())?
+        }
+        b => b.map_err(|e| e.message())?,
+    };
     if b.len() as u64 != r.size || sha256(&b) != r.sum {
         return Err(tr("What arrived is not what was published").into());
     }
@@ -207,7 +233,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("smooth.exe");
         std::fs::write(&exe, "the old one").unwrap();
-        let r = Release { version: release::Version(9, 9, 9), notes: vec![], url: String::new(), size: 0, sum: String::new(), page: String::new() };
+        let r = Release { version: release::Version(9, 9, 9), notes: vec![], url: String::new(), api: String::new(), size: 0, sum: String::new(), page: String::new() };
         assert!(replace(&exe, b"not a program", &r, false).is_err());
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "the old one");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);

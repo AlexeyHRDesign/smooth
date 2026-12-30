@@ -4,7 +4,8 @@
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
 use crate::effect::Effect;
 use crate::gfx::Gfx;
-use smooth_motion::{Animated, Spring};
+use crate::parts::Lens;
+use smooth_motion::{Animated, Moving, Pair, Spring};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
 use std::cell::{Cell, RefCell};
@@ -95,32 +96,83 @@ pub struct Shape {
     pub radius: f32,
 }
 
+/// How far content is from its place on the glass, in physical pixels.
+pub struct Slide {
+    props: CompositionPropertySet,
+    pub x: Animated,
+    pub y: Animated,
+}
+impl Slide {
+    pub fn new(gfx: &Gfx) -> Result<Slide> {
+        let props = gfx.compositor.CreatePropertySet()?;
+        props.InsertScalar(h!("x"), 0.0)?;
+        props.InsertScalar(h!("y"), 0.0)?;
+        Ok(Slide { props, x: Animated::new(0.0), y: Animated::new(0.0) })
+    }
+    pub fn at(&self, now: Instant) -> (f32, f32) {
+        (self.x.value(now), self.y.value(now))
+    }
+    /// Go to `to`, from where it is and as fast as it moves.
+    pub fn go(&mut self, now: Instant, to: (f32, f32), spring: Option<Spring>) -> Result<()> {
+        let c = self.props.Compositor()?;
+        for (name, a, to) in [(h!("x"), &mut self.x, to.0), (h!("y"), &mut self.y, to.1)] {
+            a.go(now, to, spring);
+            start(&c, &self.props, name, a, now)?;
+        }
+        Ok(())
+    }
+    pub fn left(&self, now: Instant) -> Duration {
+        self.x.left(now, 0.5).max(self.y.left(now, 0.5))
+    }
+}
+
 pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
     props: CompositionPropertySet,
+    /// The springs behind the numbers in `props`, three for each.
+    parts: CompositionPropertySet,
     backdrop: SpriteVisual,
     tint: SpriteVisual,
     /// Hardly a trace of white, and only while the glass is drawn anew.
     veil: SpriteVisual,
     shadow: SpriteVisual,
     rim: ShapeVisual,
-    /// Clipped to the shape; its origin is the overlay's origin.
+    body: ContainerVisual,
+    /// Holds the content, and cuts it to the shape while something moves (see `cut`).
+    pane: ContainerVisual,
+    inside: CompositionGeometricClip,
+    is_cut: Cell<bool>,
+    /// Its origin is the overlay's origin.
     pub content: ContainerVisual,
     /// Not clipped; its origin is the overlay's origin too.
     pub above: ContainerVisual,
     anchor: Cell<(f32, f32)>,
-    values: RefCell<[Animated; 5]>,
+    values: RefCell<[Moving; 5]>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
     bare: Cell<bool>,
     lifted: Cell<(f32, f32)>,
+    swells: Cell<(f32, f32)>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
+const LEADS: [&HSTRING; 5] = [h!("pxl"), h!("pyl"), h!("wl"), h!("hl"), h!("rl")];
+const TRAILS: [&HSTRING; 5] = [h!("pxt"), h!("pyt"), h!("wt"), h!("ht"), h!("rt")];
+
+/// Number `i` of a shape follows its springs, and is larger by so much while the lens is at work.
+fn sum(props: &CompositionPropertySet, parts: &CompositionPropertySet, i: usize, more: Option<(&Lens, f32)>) -> Result<()> {
+    let extra = more.map_or(String::new(), |m| format!(" + l.k * {}", m.1));
+    let e = props.Compositor()?.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("p.{} + p.{} - p.{}{extra}", NAMES[i], LEADS[i], TRAILS[i])))?;
+    e.SetReferenceParameter(h!("p"), parts)?;
+    if let Some((l, _)) = more {
+        l.bind(&e)?;
+    }
+    props.StartAnimation(NAMES[i], &e)
+}
 
 impl Glass {
     pub fn new(gfx: &Rc<Gfx>, overlay: (f32, f32)) -> Result<Glass> {
@@ -128,6 +180,13 @@ impl Glass {
         let props = c.CreatePropertySet()?;
         for n in NAMES.iter().chain(&[h!("ax"), h!("ay")]) {
             props.InsertScalar(n, 0.0)?;
+        }
+        let parts = c.CreatePropertySet()?;
+        for i in 0..NAMES.len() {
+            for n in [NAMES[i], LEADS[i], TRAILS[i]] {
+                parts.InsertScalar(n, 0.0)?;
+            }
+            sum(&props, &parts, i, None)?;
         }
         let expr = |e: &HSTRING| -> Result<ExpressionAnimation> {
             let x = c.CreateExpressionAnimationWithExpression(e)?;
@@ -159,7 +218,15 @@ impl Glass {
             body.Children()?.InsertAtTop(v)?;
         }
         let content = c.CreateContainerVisual()?;
-        body.Children()?.InsertAtTop(&content)?;
+        let pane = c.CreateContainerVisual()?;
+        pane.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
+        pane.Children()?.InsertAtTop(&content)?;
+        // Within the rim, which then covers the cut.
+        let inner = c.CreateRoundedRectangleGeometry()?;
+        inner.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 1, g.py - g.h * g.ay + 1)"))?)?;
+        inner.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 2, 0), Max(g.h - 2, 0))"))?)?;
+        inner.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Max(Min(g.r, g.h / 2) - 1, 0), Max(Min(g.r, g.h / 2) - 1, 0))"))?)?;
+        let inside = c.CreateGeometricClipWithGeometry(&inner)?;
         let above = c.CreateContainerVisual()?;
 
         let rim = c.CreateShapeVisual()?;
@@ -175,6 +242,7 @@ impl Glass {
         let kids = root.Children()?;
         kids.InsertAtTop(&shadow)?;
         kids.InsertAtTop(&body)?;
+        kids.InsertAtTop(&pane)?;
         kids.InsertAtTop(&rim)?;
         kids.InsertAtTop(&above)?;
         root.SetIsVisible(false)?;
@@ -182,19 +250,25 @@ impl Glass {
             gfx: gfx.clone(),
             root,
             props,
+            parts,
             backdrop,
             tint,
             veil,
             shadow,
             rim,
+            body,
+            pane,
+            inside,
+            is_cut: Cell::new(false),
             content,
             above,
             anchor: Cell::new((0.0, 0.0)),
-            values: RefCell::new([Animated::new(0.0); 5]),
+            values: RefCell::new([Moving::new(0.0); 5]),
             visible: Cell::new(false),
             pressed: Cell::new(false),
             bare: Cell::new(false),
             lifted: Cell::new((0.0, 0.0)),
+            swells: Cell::new((0.0, 0.0)),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
         })
@@ -282,16 +356,41 @@ impl Glass {
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
         let s = Vector2 { X: w, Y: h };
         self.rim.SetSize(s)?;
-        self.content.Parent()?.cast::<Visual>()?.SetSize(s)
+        self.pane.SetSize(s)?;
+        self.body.SetSize(s)
+    }
+
+    /// Cut the content to the shape, with smooth edges. Only needed while the glass or the content moves:
+    /// at rest it fits, and is left alone.
+    pub fn cut(&self, on: bool) -> Result<()> {
+        if self.is_cut.replace(on) == on {
+            return Ok(());
+        }
+        self.pane.SetBorderMode(if on { CompositionBorderMode::Soft } else { CompositionBorderMode::Inherit })?;
+        if on {
+            self.pane.SetClip(&self.inside)
+        } else {
+            self.pane.SetClip(None)
+        }
     }
 
     /// Tie content of size `w`×`h` to the resting point: while the glass grows from its bottom
     /// edge the content stays on that edge and is only uncovered.
-    pub fn pin(&self, v: &ContainerVisual, w: f32, h: f32) -> Result<()> {
+    pub fn pin(&self, v: &ContainerVisual, w: f32, h: f32, slide: &Slide) -> Result<()> {
         v.SetSize(Vector2 { X: w, Y: h })?;
-        let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(g.px - {w} * g.ax, g.py - {h} * g.ay, 0)")))?;
+        let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(g.px - {w} * g.ax + s.x, g.py - {h} * g.ay + s.y, 0)")))?;
         x.SetReferenceParameter(h!("g"), &self.props)?;
+        x.SetReferenceParameter(h!("s"), &slide.props)?;
         v.StartAnimation(h!("Offset"), &x)
+    }
+
+    /// Make room for what the lens magnifies: so much higher, away from the edge it rests on, and rounder.
+    pub fn swell(&self, lens: &Lens, by: (f32, f32)) -> Result<()> {
+        if self.swells.replace(by) == by {
+            return Ok(());
+        }
+        sum(&self.props, &self.parts, 3, Some((lens, by.0)))?;
+        sum(&self.props, &self.parts, 4, Some((lens, by.1)))
     }
 
     fn numbers(&self, s: Shape) -> [f32; 5] {
@@ -313,15 +412,29 @@ impl Glass {
     }
 
     /// Head for a shape. `None` jumps there.
-    pub fn move_to(&self, s: Shape, spring: Option<Spring>) -> Result<()> {
+    pub fn move_to(&self, s: Shape, springs: impl Into<Pair>) -> Result<()> {
+        let Pair { across, down, heave } = springs.into();
         let now = Instant::now();
         let target = self.numbers(s);
         let mut vals = self.values.borrow_mut();
+        let taller = if vals[3].target() == target[3] { 0.0 } else { target[3] - vals[3].value(now) };
         for (i, a) in vals.iter_mut().enumerate() {
-            if a.target() == target[i] && (spring.is_some() || a.settled(now)) {
-                continue;
+            // The place goes with the size on the same side, or the edges would wobble.
+            let path = if matches!(i, 1 | 3) { down } else { across };
+            let stays = a.target() == target[i] && (path.main.is_some() || a.settled(now));
+            if !stays {
+                a.go(now, target[i], path);
+                start(&self.gfx.compositor, &self.parts, NAMES[i], &a.main, now)?;
             }
-            drive(&self.gfx.compositor, &self.props, NAMES[i], a, target[i], spring, now)?;
+            // Away from the edge it rests on.
+            let heave = heave.filter(|_| i == 1 && taller != 0.0);
+            if let Some(p) = heave {
+                a.push(now, p, taller * (1.0 - 2.0 * self.anchor.get().1));
+            }
+            if heave.is_some() || (!stays && (path.push.is_some() || path.main.is_none())) {
+                start(&self.gfx.compositor, &self.parts, LEADS[i], &a.lead, now)?;
+                start(&self.gfx.compositor, &self.parts, TRAILS[i], &a.trail, now)?;
+            }
         }
         Ok(())
     }
@@ -329,10 +442,13 @@ impl Glass {
     /// stuck on its way, and nothing tells.
     pub fn settle(&self) -> Result<()> {
         let now = Instant::now();
-        for (a, name) in self.values.borrow_mut().iter_mut().zip(NAMES) {
+        for (i, a) in self.values.borrow_mut().iter_mut().enumerate() {
             if a.settled(now) {
                 let to = a.target();
-                drive(&self.gfx.compositor, &self.props, name, a, to, None, now)?;
+                a.go(now, to, Default::default());
+                for (name, part) in [(NAMES[i], &a.main), (LEADS[i], &a.lead), (TRAILS[i], &a.trail)] {
+                    start(&self.gfx.compositor, &self.parts, name, part, now)?;
+                }
             }
         }
         Ok(())
@@ -461,12 +577,11 @@ impl Glass {
     }
 }
 
-/// Run one number on a spring in the compositor, starting from where it is and how fast it moves.
-pub fn drive(c: &Compositor, props: &CompositionPropertySet, name: &HSTRING, a: &mut Animated, target: f32, spring: Option<Spring>, now: Instant) -> Result<()> {
-    let from = a.value(now);
-    let v = a.go(now, target, spring);
-    match spring {
-        Some(s) if !a.settled(now) => {
+/// Have the compositor do what `a` does from now on: from where it is and as fast as it moves.
+fn start(c: &Compositor, props: &CompositionPropertySet, name: &HSTRING, a: &Animated, now: Instant) -> Result<()> {
+    let ((from, v), target, s) = (a.at(now), a.target(), a.spring);
+    match a.settled(now) {
+        false => {
             let x = c.CreateSpringScalarAnimation()?;
             x.SetDampingRatio(s.zeta)?;
             x.SetPeriod(span(s.period()))?;
@@ -475,7 +590,7 @@ pub fn drive(c: &Compositor, props: &CompositionPropertySet, name: &HSTRING, a: 
             x.SetFinalValue(&single(target)?)?;
             props.StartAnimation(name, &x)
         }
-        _ => {
+        true => {
             props.InsertScalar(name, target)?;
             put(props, name, target)
         }

@@ -54,13 +54,46 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         items.retain(|i| i.kind != Island::Pill);
     }
     // The apps take what the others leave.
+    ctx.start_slot = 0;
+    let mut centered = false;
     let always = if bar.recycle_bin { 2.0 } else { 1.0 } * bar::SLOT;
     let owner = grown.map(|(i, _)| i);
-    let (n, titles) = (st.tasks_on(ctx.monitor).len(), bar::titles(st, *ctx).1);
+    let tasks = st.tasks_on(ctx.monitor);
+    let n = tasks.len();
+    let (title, titles) = bar::titles(st, *ctx);
+    let mut before_start = 0.0;
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + always, width - margin * 2.0 - others - titles);
+        let (least, room) = (bar::ends(st) * 2.0 + always, width - margin * 2.0 - others - titles);
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
+        if bar.center_start && bar.start_button != smooth_core::config::StartButton::Hidden && bar.zone(Island::Apps) == Some(Zone::Middle) {
+            if let Some(at) = items.iter().position(|i| i.kind == Island::Apps) {
+                let side = |list: &[Item<Island>]| (width - bar::SLOT) / 2.0 - margin - bar::ends(st) - list.iter().map(|i| i.w + GAP).sum::<f32>();
+                let left = side(&items[..at]);
+                let right = side(&items[at + 1..]) - if bar.recycle_bin { bar::SLOT } else { 0. };
+                // With window titles the slots have different widths. Fit the visible prefix
+                // on both sides and keep room for the overflow button.
+                let fit = if title == 0.0 {
+                    smooth_core::layout::centered_apps(n, bar::SLOT, left, right).map(|(count, at)| (count, at, at as f32 * bar::SLOT))
+                } else {
+                    let mut widths = vec![0.0];
+                    for t in &tasks {
+                        widths.push(widths.last().unwrap() + bar::SLOT + if t.windows.is_empty() { 0. } else { title });
+                    }
+                    (0..=n).rev().find_map(|count| {
+                        let room = right - if count < n { bar::SLOT } else { 0. };
+                        (0..=count).filter(|&at| widths[at] <= left && widths[count] - widths[at] <= room).min_by_key(|&at| at.abs_diff(count / 2)).map(|at| (count, at, widths[at]))
+                    })
+                };
+                if let Some((shown, start, offset)) = fit {
+                    before_start = offset;
+                    ctx.apps = shown;
+                    ctx.start_slot = start;
+                    centered = true;
+                    break;
+                }
+            }
+        }
         if ctx.apps >= n.min(4) && room >= least {
             break;
         }
@@ -76,6 +109,12 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     }
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
     let mut placed = rows([&left, &middle, &right], width, GAP, margin);
+    if centered {
+        if let Some(apps) = placed.iter().find(|p| p.kind == Island::Apps).copied() {
+            let x = width / 2.0 - bar::ends(st) - before_start - bar::SLOT * 0.5;
+            placed = smooth_core::layout::make_room(&placed, Placed { x, ..apps }, width, GAP, margin);
+        }
+    }
     if let Some((i, s)) = grown {
         // A panel stays over its island. At an end of the bar it opens towards the middle, and next to the pill away from that.
         let hold = match bar.zone(i) {
@@ -159,7 +198,11 @@ pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
 /// Islands that are switched on and find no room on a screen.
 pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
     let there = islands(st, sh, &mut ctx, None);
-    let empty = |i: Island| i == Island::Tray && st.cfg.bar.edge.turn(bar::size(st, sh, ctx, i)).0 == 0.0;
+    let empty = |i: Island| match i {
+        Island::Tray => st.cfg.bar.edge.turn(bar::size(st, sh, ctx, i)).0 == 0.0,
+        Island::Pill => st.pill_away(ctx.monitor) || tells_beside(st, ctx.monitor),
+        _ => false,
+    };
     st.islands_on(ctx.monitor).filter(|i| !empty(*i) && !there.iter().any(|t| t.0 == *i)).collect()
 }
 /// Where along the bar a pill of that length goes when it comes out without the others: into the middle, or to its end.
@@ -259,7 +302,10 @@ mod tests {
     use smooth_platform::stats::{Disk, Stats};
     fn screen(w: f32, h: f32) -> (Ctx, State) {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
+        // Exercise upstream layouts with the greeting visible, including its width.
+        let mut cfg = smooth_core::config::Config::default();
+        cfg.pill.at_rest = smooth_core::config::AtRest::Greeting;
+        (Ctx { start_slot: 0, apps: 0, monitor: 0, w, h }, State::new(cfg, look))
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
@@ -576,6 +622,25 @@ mod tests {
         let (r, by) = aside(ctx, (880.0, 620.0), (5000.0, -5000.0));
         assert_eq!((r.right(), r.y), (ctx.w - MARGIN, MARGIN));
         assert_eq!(aside(ctx, (880.0, 620.0), by).0, r, "it is remembered as far as it got");
+    }
+    #[test]
+    fn personal_hud_keeps_start_centered_with_a_quiet_pill() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg = smooth_core::config::Config::parse("[bar]\ncenter_start=true\nmain_only=['ai']\n");
+        assert!(st.pill_away(0));
+        assert!(!no_room(&st, &sh, ctx).contains(&Island::Pill));
+        assert!(!st.islands_on(1).any(|i| i == Island::Ai));
+        st.cfg.bar.several = smooth_core::config::Several::Apart;
+        st.tasks = vec![smooth_core::tasks::Task { id: "a".into(), windows: (1..=5).collect(), pinned: true }];
+        for titles in [false, true] {
+            st.cfg.bar.titles = titles;
+            let placed = islands(&st, &sh, &mut ctx, None);
+            let apps = placed.iter().find(|p| p.0 == Island::Apps).unwrap().1;
+            let start = apps.x + bar::ends(&st) + (bar::SLOT + bar::titles(&st, ctx).0) * ctx.start_slot as f32 + bar::SLOT / 2.0;
+            assert_eq!(start, ctx.w / 2.0);
+            assert!(placed.windows(2).all(|p| p[0].1.right() <= p[1].1.x));
+        }
     }
     #[test]
     fn titles_stand_next_to_the_icons_while_there_is_room() {

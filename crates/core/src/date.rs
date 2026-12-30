@@ -10,7 +10,16 @@ pub struct Date {
     pub d: u8,
 }
 
+#[test]
+fn numeric_bar_date() {
+    assert_eq!(Date { y: 2026, m: 12, d: 27 }.numeric_date(), "12/27/2026");
+    assert_eq!(Date { y: 2026, m: 1, d: 2 }.numeric_date(), "01/02/2026");
+}
+
 impl Date {
+    pub fn numeric_date(self) -> String {
+        format!("{:02}/{:02}/{:04}", self.m, self.d, self.y)
+    }
     pub fn new(y: i32, m: u8, d: u8) -> Self {
         Self { y, m, d }
     }

@@ -579,6 +579,7 @@ impl App {
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
         a.take_over();
+        win::tray_presence(host, true);
         // Everything else arrives while the bar is already there.
         a.banners();
         wins::watch(a.link.post(Msg::Windows));
@@ -699,6 +700,7 @@ impl App {
             if let Some(t) = s.tick(now) {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
+            self.dirty |= s.owed();
         }
         // Scrolling paints on its own, without a refresh.
         self.fetch();
@@ -1182,6 +1184,20 @@ impl App {
 
     fn event(&mut self, e: Ev) {
         match e {
+            Ev::PreferencesClose(h) if self.settings_handle() == Some(h) => self.close_settings(),
+            Ev::PreferencesChanged(h) if self.settings_handle() == Some(h) => self.dirty |= topic::VIEW,
+            Ev::Active(h, on) if self.settings_handle() == Some(h) => {
+                self.active = on;
+                if on {
+                    self.activate_settings();
+                } else if matches!(self.panel(), Some(What::Settings(_))) {
+                    self.commit_field();
+                    self.set_field(None);
+                    self.focus = None;
+                    self.shown.panel = None;
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Ev::Active(h, on) => {
                 if !self.screens.iter().any(|s| s.input == h) {
                     return;
@@ -1295,6 +1311,7 @@ impl App {
                 }
             }
             Ev::Explorer => {
+                win::tray_presence(self.host, true);
                 // Each of our windows hears this, and also when the tray asks programs for their icons. Every strip that is
                 // given back and asked for again moves maximised windows and the icons of the desktop.
                 let now = taskbar::main_bar();
@@ -1321,6 +1338,18 @@ impl App {
                 self.save_now();
             }
             Ev::Call(Call::Quit) => self.quit(),
+            Ev::TrayAction(menu) => {
+                let monitor = self.here();
+                if menu {
+                    if let Some(screen) = self.screen(monitor) {
+                        let (x, y) = util::cursor();
+                        let (x, y) = screen.desktop_point(x, y);
+                        self.open_menu(What::Menu(Menu::Smooth), monitor, x, y);
+                    }
+                } else {
+                    self.open(What::Settings(Page::General), Some(monitor), None);
+                }
+            }
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
             Ev::Drop(h, load, at, files, pictures, text) => self.dropped(h, load, at, files, pictures, text),
             Ev::Drag(h, load, at) => self.dragged(h, load, at),
@@ -1889,6 +1918,13 @@ impl App {
             }
             // Not at once, as many write in pieces.
             Msg::MoreLimits => self.after(Tick::Limits, 1000),
+            Msg::Upstream(version) => {
+                st.update.upstream_failed = version.is_none();
+                if version.is_some() {
+                    st.update.upstream = version;
+                }
+                self.dirty |= topic::UPDATE;
+            }
             Msg::Release(a) => self.newest(a),
             Msg::Fetched(v) => {
                 if st.update.busy() {
@@ -2112,6 +2148,7 @@ impl App {
         self.after(Tick::Display, 2000);
     }
     pub fn start_over(&mut self) {
+        let settings = self.shown.settings.take();
         self.end_peek();
         (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None, None);
         self.st.keys = None;
@@ -2122,6 +2159,13 @@ impl App {
         self.st.tray_drag = None;
         self.gfx.recover();
         if self.build().is_ok() {
+            self.shown.settings = settings.map(|mut p| {
+                if self.screen(p.monitor).is_none() {
+                    p.monitor = self.st.main;
+                }
+                p
+            });
+            self.dirty |= topic::ALL;
             if self.failed >= GIVE_BACK {
                 self.take_over();
             } else {
@@ -2652,6 +2696,26 @@ impl App {
 
     // Panels.
 
+    fn settings_handle(&self) -> Option<isize> {
+        self.screens.iter().find_map(|s| s.preferences().map(|w| w.0))
+    }
+    pub fn activate_settings(&mut self) {
+        if !matches!(self.panel(), Some(What::Settings(_))) {
+            self.close(false);
+            self.shown.panel = self.shown.settings.clone();
+            if let Some(p) = &self.shown.settings {
+                self.st.monitor = p.monitor;
+            }
+            self.dirty |= topic::VIEW;
+        }
+    }
+    pub fn close_settings(&mut self) {
+        if matches!(self.panel(), Some(What::Settings(_))) {
+            self.close(false);
+        }
+        self.shown.settings = None;
+        self.dirty |= topic::VIEW;
+    }
     pub fn panel(&self) -> Option<&What> {
         self.shown.panel.as_ref().map(|p| &p.what)
     }
@@ -2682,6 +2746,7 @@ impl App {
         self.close_menu();
         self.cancel(Tick::Unhover);
         // A screen that has just lost its bar cannot show anything.
+        let monitor = if matches!(what, What::Settings(_)) { self.shown.settings.as_ref().map(|p| p.monitor).or(monitor) } else { monitor };
         let monitor = monitor.filter(|m| self.screen(*m).is_some()).unwrap_or_else(|| match &self.shown.panel {
             Some(p) => p.monitor,
             None => self.here(),
@@ -2726,6 +2791,13 @@ impl App {
             self.prepare(&what);
         }
         self.dirty |= topic::VIEW;
+        if matches!(what, What::Settings(_)) {
+            self.shown.settings = self.shown.panel.clone();
+            if let Some(window) = self.screen(monitor).and_then(|s| s.preferences()) {
+                window.show();
+            }
+            return;
+        }
         // A game can keep recentering the pointer until it loses foreground focus.
         let switcher = what == What::Switcher;
         if !self.run.hands_off && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
@@ -2989,6 +3061,9 @@ impl App {
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
+                if self.st.shot.is_some() {
+                    self.hush_shots();
+                }
                 if !new.is_empty() {
                     self.banner.told(Instant::now());
                 }
@@ -3590,6 +3665,7 @@ impl App {
         }
         if now.general.updates && !was.general.updates {
             self.look_for_update();
+            self.after(Tick::Update, LOOK);
         }
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();
@@ -3611,7 +3687,7 @@ impl App {
             self.looks = 0;
             self.later(Tick::Stats, 0);
         }
-        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.growth != now.bar.growth || was.bar.icon_size != now.bar.icon_size {
+        if was.bar.icons != now.bar.icons || was.bar.swell != now.bar.swell || was.bar.magnify != now.bar.magnify || was.bar.growth != now.bar.growth || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
         }
         if now.bar.zone(Island::Wallpaper).is_some() && was.bar.zone(Island::Wallpaper).is_none() {
@@ -3702,6 +3778,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        win::tray_presence(self.host, false);
         self.end_peek();
         wins::let_banner();
         // From now on nobody is told that this copy is running, so another one can take its place.

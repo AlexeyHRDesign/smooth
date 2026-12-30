@@ -49,6 +49,9 @@ pub enum Ime {
 /// What happened, in the order it happened. The first number is the window, points are desktop pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ev {
+    TrayAction(bool),
+    PreferencesChanged(isize),
+    PreferencesClose(isize),
     Move(isize, i32, i32),
     Leave(isize),
     Press(isize, Button, i32, i32),
@@ -215,6 +218,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         };
         let [shell, explorer, call] = IDS.get();
         match m {
+            TRAY_ACTION if w.0 == 1 => match l.0 as u32 {
+                WM_RBUTTONUP | WM_CONTEXTMENU => push(Ev::TrayAction(true)),
+                WM_LBUTTONUP | 0x400 | 0x401 => push(Ev::TrayAction(false)),
+                _ => {}
+            },
             WM_MOUSEMOVE => {
                 let_click_take_front(h);
                 if WATCHED.replace(me) != me {
@@ -393,6 +401,111 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
+const PREFS: PCWSTR = w!("SmoothSettings");
+
+unsafe extern "system" fn preferences_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match m {
+            WM_CLOSE => {
+                push(Ev::PreferencesClose(id(h)));
+                return LRESULT(0);
+            }
+            WM_SIZE | WM_MOVE | WM_DPICHANGED => push(Ev::PreferencesChanged(id(h))),
+            WM_NCHITTEST => {
+                let mut point = POINT { x: l.0 as i16 as i32, y: (l.0 >> 16) as i16 as i32 };
+                let _ = ScreenToClient(h, &mut point);
+                let k = GetWindowLongPtrW(h, GWLP_USERDATA) as f32 / 1000.0;
+                if (point.y as f32) < 64.0 * k && point.x as f32 >= 96.0 * k {
+                    return LRESULT(HTCAPTION as isize);
+                }
+            }
+            WM_GETMINMAXINFO => {
+                let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+                if GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+                    let mm = &mut *(l.0 as *mut MINMAXINFO);
+                    let r = info.rcWork;
+                    mm.ptMaxPosition = POINT { x: r.left - info.rcMonitor.left, y: r.top - info.rcMonitor.top };
+                    mm.ptMaxSize = POINT { x: r.right - r.left, y: r.bottom - r.top };
+                    return LRESULT(0);
+                }
+            }
+            WM_MOUSEACTIVATE | WM_SYSCOMMAND | WM_SYSKEYDOWN => {}
+            _ => return proc(h, m, w, l),
+        }
+        DefWindowProcW(h, m, w, l)
+    }
+}
+
+/// Owns the ordinary (non-topmost) taskbar window while preferences are open.
+pub struct Preferences(pub isize);
+impl Preferences {
+    pub fn new(title: &str, x: i32, y: i32, w: i32, height: i32, k: f32) -> Result<Self> {
+        unsafe {
+            let hi = GetModuleHandleW(None)?;
+            let h = CreateWindowExW(
+                WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP,
+                PREFS,
+                &HSTRING::from(title),
+                WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX,
+                x,
+                y,
+                w,
+                height,
+                None,
+                None,
+                Some(hi.into()),
+                None,
+            )?;
+            use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH};
+            let on = BOOL(1);
+            let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+            SetWindowLongPtrW(h, GWLP_USERDATA, (k * 1000.0) as isize);
+            if let Ok(icon) = LoadIconW(Some(hi.into()), PCWSTR(std::ptr::without_provenance(1))) {
+                SendMessageW(h, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(icon.0 as isize)));
+            }
+            Ok(Self(id(h)))
+        }
+    }
+    pub fn bounds(&self) -> Option<RECT> {
+        unsafe {
+            let mut r = RECT::default();
+            let h = hwnd(self.0);
+            if IsIconic(h).as_bool() {
+                return None;
+            }
+            GetWindowRect(h, &mut r).ok()?;
+            Some(r)
+        }
+    }
+    pub fn show(&self) {
+        unsafe {
+            let h = hwnd(self.0);
+            let _ = ShowWindow(h, if IsIconic(h).as_bool() { SW_RESTORE } else { SW_SHOW });
+            let _ = SetForegroundWindow(h);
+        }
+    }
+    pub fn resize(&self, minimise: bool) {
+        unsafe {
+            let h = hwnd(self.0);
+            let _ = ShowWindow(
+                h,
+                if minimise {
+                    SW_MINIMIZE
+                } else if IsZoomed(h).as_bool() {
+                    SW_RESTORE
+                } else {
+                    SW_MAXIMIZE
+                },
+            );
+        }
+    }
+}
+impl Drop for Preferences {
+    fn drop(&mut self) {
+        destroy(self.0);
+    }
+}
+
 pub const CLASS: PCWSTR = w!("SmoothShell");
 const HOST: PCWSTR = w!("SmoothShellHost");
 /// GUID_ENERGY_SAVER_STATUS of winnt.h: off, on, or on and strict.
@@ -402,8 +515,15 @@ pub fn register() -> Result<()> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         IDS.set([RegisterWindowMessageW(w!("SHELLHOOK")), RegisterWindowMessageW(w!("TaskbarCreated")), call_message()]);
-        for name in [CLASS, HOST] {
-            let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
+        for name in [CLASS, HOST, PREFS] {
+            let wc = WNDCLASSW {
+                style: CS_DBLCLKS,
+                lpfnWndProc: Some(if name == PREFS { preferences_proc } else { proc }),
+                hInstance: hi.into(),
+                lpszClassName: name,
+                hCursor: LoadCursorW(None, IDC_ARROW)?,
+                ..Default::default()
+            };
             if RegisterClassW(&wc) == 0 {
                 return Err(Error::from_thread());
             }
@@ -487,6 +607,34 @@ fn listen(host: isize) -> bool {
 }
 
 /// The window that hears about the system. Never shown.
+const TRAY_ACTION: u32 = WM_APP + 3;
+pub fn tray_presence(host: isize, visible: bool) {
+    use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW};
+    unsafe {
+        let mut data = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: hwnd(host), uID: 1, ..Default::default() };
+        if !visible {
+            let _ = Shell_NotifyIconW(NIM_DELETE, &data);
+            return;
+        }
+        let Ok(hi) = GetModuleHandleW(None) else {
+            return;
+        };
+        let Ok(icon) = LoadIconW(Some(hi.into()), PCWSTR(std::ptr::without_provenance(1))) else {
+            return;
+        };
+        data.hIcon = icon;
+        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        data.uCallbackMessage = TRAY_ACTION;
+        let mut tip = [0u16; 128];
+        for (slot, c) in tip.iter_mut().zip("Smooth".encode_utf16()) {
+            *slot = c;
+        }
+        data.szTip = tip;
+        if !Shell_NotifyIconW(NIM_ADD, &data).as_bool() {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+        }
+    }
+}
 pub fn host() -> Result<isize> {
     unsafe {
         let hi = GetModuleHandleW(None)?;

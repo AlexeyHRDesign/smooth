@@ -133,6 +133,7 @@ pub fn topics(w: &What) -> u32 {
 /// What a surface is, in two parts: the panel around the list, and the list in it. The month
 /// in Home is in neither: opening it only makes the panel taller, painted in place.
 pub struct Key {
+    pub at: i32,
     shell: String,
     content: String,
 }
@@ -196,7 +197,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Tip(_) => ("tip".into(), String::new()),
         w => (format!("{w:?}"), String::new()),
     };
-    Key { shell, content }
+    Key { shell, content, at: i32::from(matches!(w, What::Start) && start::searching(st)) }
 }
 
 /// Size in units of the interface, before scaling.
@@ -278,6 +279,14 @@ pub fn draw(ui: &mut Ui, w: &What) {
 
 pub use bar::singing;
 pub use home::{crowded_out, day, day_row};
+/// The part that stays in place as the rest of the panel slides.
+pub fn still(w: &What) -> Option<fn(&mut Ui)> {
+    match w {
+        What::Start => Some(start::field),
+        _ => None,
+    }
+}
+
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
 pub fn body(ui: &mut Ui, w: &What) {
     match w {

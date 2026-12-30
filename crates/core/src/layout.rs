@@ -175,6 +175,27 @@ pub fn fit_apps(count: usize, slot: f32, pad: f32, room: f32) -> usize {
     }
 }
 
+/// Slots on either side of a fixed Start button. Keep room for overflow on the right.
+pub fn centered_apps(count: usize, slot: f32, left: f32, right: f32) -> Option<(usize, usize)> {
+    if left < 0.0 || right < 0.0 {
+        return None;
+    }
+    let (l, r) = ((left / slot).floor() as usize, (right / slot).floor() as usize);
+    let overflow = usize::from(count > l + r);
+    if r < overflow {
+        return None;
+    }
+    let visible = count.min(l + r - overflow);
+    Some((visible, (visible / 2).clamp(visible.saturating_sub(r - overflow), l)))
+}
+
+#[test]
+fn start_leaves_space_for_overflow() {
+    assert_eq!(centered_apps(20, 40.0, 80.0, 120.0), Some((4, 2)));
+    assert_eq!(centered_apps(5, 40.0, 0.0, 200.0), Some((5, 0)));
+    assert_eq!(centered_apps(5, 40.0, 40.0, 0.0), None);
+}
+
 /// Where a dragged thing belongs, given the centres of all things in order (its own included).
 /// A neighbour gives way only once the pointer passes its centre.
 pub fn drop_index(centres: &[f32], from: usize, x: f32) -> usize {

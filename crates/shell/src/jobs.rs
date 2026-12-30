@@ -113,6 +113,7 @@ pub enum Msg {
     Limits(Vec<Plan>, Found),
     /// One of the programs has answered, or a file with limits was written.
     MoreLimits,
+    Upstream(Option<smooth_core::release::Version>),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),

@@ -5,6 +5,12 @@ those who use Smooth: what they will notice, in plain words.
 
 ## 0.7.1
 
+### Personal HUD
+
+- Updated the fork to [Smooth 0.7.1 by fursonek](https://github.com/fursonek/smooth/tree/v0.7.1), including all changes in 0.7.0.
+- Kept Mohamad Turk’s Motion transitions, adjustable strength, centered Start, provider logos, tray shortcuts and the separate settings window.
+- Existing Personal HUD settings for the Start menu, numeric date and keyboard now carry over to the corresponding options in Smooth 0.7.1.
+
 ### Fixed
 
 - Notifications show in the pill at once again. In 0.7.0 they could come many seconds late, or only with the next one.

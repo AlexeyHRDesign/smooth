@@ -81,7 +81,7 @@ choice!(
 );
 choice!(
     /// How much of the AI limits the bar shows: only rings, one inside the other or side by side, or also numbers, with symbols or names.
-    Detail { Rings, Apart, Numbers, Marks, Names }
+    Detail { Rings, Apart, Numbers, Marks, Names, Logos }
 );
 choice!(
     /// Which news of the agents in a program the pill tells: none, only when one cannot go on alone, or also when one is done.
@@ -130,7 +130,7 @@ choice!(
 );
 choice!(
     /// The date on the bar: `Thu 14`, the short one of Windows, or that one with the day of the week in front.
-    DateShows { Day, Windows, Full, Off }
+    DateShows { Day, Windows, Full, Numeric, Off }
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(
@@ -462,6 +462,7 @@ pub struct Look {
     pub animations: Animations,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
+    pub motion_strength: u8,
     pub marquee: bool,
     pub saving: Saving,
     pub album_colour: bool,
@@ -470,6 +471,9 @@ pub struct Look {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
+    pub center_start: bool,
+    pub swell: bool,
+    pub main_only: Vec<Island>,
     pub edge: Edge,
     /// The islands in the middle, and those at the two ends of the screen, each from left to right. None is there twice.
     pub order: Vec<Island>,
@@ -1120,6 +1124,7 @@ impl Default for Look {
             animations: Animations::Windows,
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
+            motion_strength: 100,
             saving: Saving::Windows,
             marquee: true,
             album_colour: true,
@@ -1131,6 +1136,9 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
+            center_start: false,
+            swell: true,
+            main_only: vec![],
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             left: vec![],
             right: vec![],
@@ -1209,14 +1217,14 @@ impl Default for Status {
             hidden: vec![],
             battery_percent: Percentage::Always,
             devices: false,
-            keyboard: Shows::Auto,
+            keyboard: Shows::Always,
             keyboard_pill: true,
         }
     }
 }
 impl Default for PillCfg {
     fn default() -> Self {
-        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], keys: true, progress: false, player: false, lyrics: false }
+        Self { at_rest: AtRest::Nothing, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], keys: true, progress: false, player: false, lyrics: false }
     }
 }
 impl Default for Home {
@@ -1283,7 +1291,7 @@ impl Default for Alerts {
             card: Corner::Off,
             only_ours: false,
             flashing: false,
-            screen: TellOn::All,
+            screen: TellOn::Main,
             codes: true,
             over_full: false,
             seconds: 6,
@@ -1384,6 +1392,19 @@ impl Config {
             ai: section(&t, "ai"),
             tools: section(&t, "tools"),
         };
+        // Personal HUD 0.6 stored these options together. Prefer the new settings after import.
+        if let Some(bar) = t.get("bar") {
+            let legacy = |key: &str| bar.get(key).and_then(toml::Value::as_bool);
+            if legacy("center_menu") == Some(true) && t.get("search").and_then(|s| s.get("start_at")).is_none() {
+                c.search.start_at = StartAt::Middle;
+            }
+            if legacy("numeric_date") == Some(true) && t.get("status").and_then(|s| s.get("date")).is_none() {
+                c.status.date = DateShows::Numeric;
+            }
+            if let Some(show) = legacy("show_keyboard").filter(|_| t.get("status").and_then(|s| s.get("keyboard")).is_none()) {
+                c.status.keyboard = if show { Shows::Always } else { Shows::Never };
+            }
+        }
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
         if t.get("bar").is_some_and(|b| b.get("right").is_none()) && c.bar.order.last() == Some(&Island::ShowDesktop) {
             c.bar.put(Island::ShowDesktop, Some(Zone::Right));
@@ -1419,6 +1440,8 @@ impl Config {
         if let Some(pins) = &mut self.bar.start_pins {
             pins.repair();
         }
+        self.look.motion_strength = self.look.motion_strength.min(100);
+        self.bar.main_only.retain(|i| *i != Island::Pill);
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         for part in [&mut self.look.shadows, &mut self.look.corners] {
             *part = if part.is_finite() { part.clamp(0.0, 100.0).round() } else { 100.0 };
@@ -1640,8 +1663,21 @@ mod tests {
     }
 
     #[test]
-    fn the_pill_greets_unless_told_otherwise() {
-        assert_eq!(Config::parse("[pill]\nat_rest = \"fireworks\"").pill.at_rest, AtRest::Greeting);
+    fn current_choices_win_over_legacy_hud_options() {
+        let c = Config::parse("[bar]\ncenter_menu=true\nnumeric_date=true\nshow_keyboard=false\n[search]\nstart_at='button'\n[status]\ndate='windows'\nkeyboard='auto'\n[look]\nmotion_strength=128");
+        assert_eq!((c.search.start_at, c.status.date, c.status.keyboard, c.look.motion_strength), (StartAt::Button, DateShows::Windows, Shows::Auto, 100));
+    }
+    #[test]
+    fn fork_options_round_trip() {
+        let c = Config::parse("[look]\nmotion_strength=42\n[bar]\ncenter_start=true\ncenter_menu=true\nnumeric_date=true\nshow_keyboard=false\n[ai]\ndetail='logos'");
+        assert_eq!(c.look.motion_strength, 42);
+        assert!(c.bar.center_start && c.bar.swell);
+        assert_eq!((c.search.start_at, c.status.date, c.status.keyboard, c.ai.detail, c.pill.at_rest), (StartAt::Middle, DateShows::Numeric, Shows::Never, Detail::Logos, AtRest::Nothing));
+        assert_eq!(Config::parse(&toml::to_string(&c).unwrap()), c);
+    }
+    #[test]
+    fn the_pill_stays_hidden_unless_told_otherwise() {
+        assert_eq!(Config::parse("[pill]\nat_rest = \"fireworks\"").pill.at_rest, AtRest::Nothing);
         let mut c = Config::default();
         (c.pill.at_rest, c.pill.words) = (AtRest::Words, "Back at two".into());
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
@@ -1827,7 +1863,7 @@ mod tests {
     fn the_language_of_the_keyboard_is_named_when_there_is_a_choice() {
         let status = |s: &str| Config::parse(s).status;
         let (pl, en, zh) = (0x0415_0415, 0x0409_0409, 0x0804_0804);
-        let auto = status("");
+        let auto = status("[status]\nkeyboard = \"auto\"");
         assert_eq!([auto.names_keyboard(&[pl]), auto.names_keyboard(&[pl, en]), auto.names_keyboard(&[zh])], [false, true, true]);
         assert!(status("[status]\nkeyboard = \"always\"").names_keyboard(&[pl]));
         let never = status("[status]\nkeyboard = \"never\"\nkeyboard_pill = 7");

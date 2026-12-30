@@ -142,6 +142,7 @@ pub struct Spot {
     pub take: Option<u64>,
     /// The sprite that gives way when this is pressed.
     pub pic: Option<String>,
+    pub hug: Option<Rect>,
 }
 
 /// A picture that keeps its identity between redraws, so it can glide to its new place.
@@ -258,6 +259,7 @@ impl Out {
     fn mirror(&mut self, w: f32) {
         let flip = |r: &mut Rect| *r = r.mirror(w);
         self.spots.iter_mut().for_each(|s| flip(&mut s.r));
+        self.spots.iter_mut().filter_map(|s| s.hug.as_mut()).for_each(flip);
         self.sprites.iter_mut().for_each(|s| flip(&mut s.r));
         self.thumbs.iter_mut().for_each(|t| flip(&mut t.1));
         self.edits.iter_mut().for_each(|e| flip(&mut e.1));
@@ -281,6 +283,7 @@ pub struct Ui<'a, 'p> {
 pub struct Ctx {
     /// How many app buttons fit in the bar.
     pub apps: usize,
+    pub start_slot: usize,
     pub monitor: isize,
     pub w: f32,
     pub h: f32,
@@ -370,6 +373,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             drag: None,
             take: None,
             pic: None,
+            hug: None,
         });
         self.out.spots.last_mut().unwrap()
     }
@@ -460,7 +464,11 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn field(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32) {
         let on = self.st.field == Some(f);
         let q = (r.h / 2.0).min(14.0);
-        self.plate(r, q, if on { self.c.raised } else { self.c.well });
+        if f == Field::Search && self.c.edge.is_none() {
+            self.sunk(r, q);
+        } else {
+            self.plate(r, q, if on { self.c.raised } else { self.c.well });
+        }
         if on && self.c.edge.is_some() {
             self.chosen(r, q, 0.0);
         }
@@ -478,6 +486,16 @@ impl<'a, 'p> Ui<'a, 'p> {
             self.spot(rect(r.x + 23.0, r.cy(), 0.0, 0.0).center(side, side), placeholder, side / 2.0, Act::Submit(f));
         }
         self.edit(a, f, placeholder, size);
+    }
+    /// The recessed search field in Start.
+    fn sunk(&self, r: Rect, radius: f32) {
+        let (shade, shadow) = self.c.sunk;
+        self.p.fill(r, radius, shade);
+        self.p.fill_gradient(r, radius, &[(0.0, shadow.alpha(shadow.a * 0.7)), (5.0 / r.h, shadow.alpha(shadow.a * 0.2)), (11.0 / r.h, shadow.alpha(0.0))], false);
+        for (i, k) in [0.45, 0.22, 0.08].into_iter().enumerate() {
+            let i = i as f32;
+            self.p.stroke(r.inset(i, i), radius - i, 1.0, shadow.alpha(shadow.a * k));
+        }
     }
     /// The text of a field, its selection, inline IME composition and caret.
     pub fn edit(&mut self, mut a: Rect, f: Field, placeholder: &str, size: f32) {
@@ -680,7 +698,7 @@ pub mod tests {
         State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
     }
     pub fn screen(h: f32) -> Ctx {
-        Ctx { apps: 0, monitor: 0, w: 1920.0, h }
+        Ctx { start_slot: 0, apps: 0, monitor: 0, w: 1920.0, h }
     }
 
     #[test]

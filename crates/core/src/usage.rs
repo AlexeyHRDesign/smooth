@@ -108,6 +108,31 @@ impl Plan {
     }
 }
 
+/// Embedded provider mark, independent of a custom T3 account name.
+pub fn logo_key(name: &str, dark: bool) -> Option<String> {
+    let normalized: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+    let name = match normalized.as_str() {
+        "claudeagent" | "claudecode" | "anthropic" => "claude",
+        "openaicodex" | "codexcli" => "codex",
+        "geminicli" | "googlegemini" => "gemini",
+        "copilot" | "githubcopilotcli" => "githubcopilot",
+        "chatgpt" => "openai",
+        n => n,
+    };
+    let theme = match name {
+        "claude" | "codex" | "gemini" | "deepseek" | "qwen" | "antigravity" | "kimi" => "dark",
+        "cursor" | "githubcopilot" | "grok" | "openai" | "opencode" | "windsurf" => {
+            if dark {
+                "dark"
+            } else {
+                "light"
+            }
+        }
+        _ => return None,
+    };
+    Some(format!("agent:{theme}/{name}"))
+}
+
 /// Where each account is shown. Unless told otherwise, the first account of each of the first three
 /// services is on the bar.
 pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Showing> {
@@ -625,6 +650,13 @@ mod tests {
         let p = |id: &str, maker: &str| Plan { id: id.into(), maker: maker.into(), ..Default::default() };
         let all = in_order(vec![p("a", "A"), p("codex", "Codex"), p("b", "B"), p("claude", "Claude"), p("a2", "A"), p("claude:work", "Claude")]);
         assert_eq!(all.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["claude", "claude:work", "codex", "a", "a2", "b"]);
+    }
+    #[test]
+    fn provider_marks_follow_the_theme() {
+        assert_eq!(logo_key("Claude Code", false), logo_key("Claude", true));
+        assert_eq!(logo_key("OpenAI Codex", true).as_deref(), Some("agent:dark/codex"));
+        assert_ne!(logo_key("Cursor", false), logo_key("Cursor", true));
+        assert!(logo_key("private", true).is_none());
     }
     #[test]
     fn one_account_of_each_service_is_on_the_bar() {

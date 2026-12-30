@@ -31,6 +31,50 @@ pub const SHOT_ROUND: f32 = 10.0;
 const WORDS_W: f32 = 320.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
 
+use smooth_compose::parts::Growth;
+/// Between an app icon and the highlight around it.
+pub const HUG: f32 = 3.0;
+/// Between the highlight of an app icon and the edge of the screen's side of the island.
+fn below(st: &State) -> f32 {
+    (H / 2.0 + 1.0 - st.cfg.bar.icon_size / 2.0 - HUG).max(2.0)
+}
+/// How much all app icons grow while the pointer is over their island, and the one under it on top of that.
+const ALL_ICONS: f32 = 0.15;
+const MORE: f32 = 0.45;
+/// How far from the pointer that begins: the neighbour gets about half of it, the next one a sixth.
+const REACH: f32 = 130.0;
+/// Large icons grow less, or two of them would overlap. They are closest with the pointer between them.
+fn more(st: &State) -> f32 {
+    let between = Growth { blend: 1.0, all: 0.0, more: 1.0, reach: REACH, shift: 0.0 }.of(SLOT / 2.0);
+    ((SLOT / st.cfg.bar.icon_size - 1.0 - ALL_ICONS) / between).clamp(0.0, (MORE + st.cfg.bar.growth - 1.4).max(0.0))
+}
+/// The size of the highlight around the largest icon.
+fn largest(st: &State) -> f32 {
+    st.cfg.bar.icon_size * (1.0 + ALL_ICONS + more(st)) + HUG * 2.0
+}
+/// How much higher the island of the apps gets, so that the largest icon has as much room above as below.
+pub fn swell(st: &State) -> Option<f32> {
+    (!st.cfg.bar.edge.upright() && st.cfg.bar.magnify && st.cfg.bar.swell && st.motion_strength() > 0.0).then(|| (largest(st) + below(st) * 2.0 - H).max(0.0) * st.motion_strength())
+}
+/// How far that takes its lower edge down.
+pub fn down(st: &State) -> f32 {
+    swell(st).filter(|_| st.cfg.bar.edge == Edge::Top).unwrap_or(0.0)
+}
+/// What happens to the app icons meanwhile, at a scale of `k`. They grow around their middle. When
+/// their island does too, the row moves so far that the largest one keeps its distance to the lower edge.
+pub fn growth(st: &State, k: f32) -> Growth {
+    let rise = swell(st).map_or(0.0, |_| st.cfg.bar.icon_size * (ALL_ICONS + more(st)) / 2.0);
+    let t = st.motion_strength();
+    Growth { all: ALL_ICONS * t, more: (st.cfg.bar.grows() - 1.0) * (1.0 - t) + more(st) * t, reach: REACH * k, shift: (down(st) - rise * t) * k, blend: t }
+}
+/// What the island of the apps has beside the first and the last of them: again as much as below.
+pub fn ends(st: &State) -> f32 {
+    match swell(st) {
+        Some(_) => (5.0 + ((below(st) + (largest(st) - SLOT) / 2.0).max(4.0) - 5.0) * st.motion_strength()).round(),
+        None => 5.0,
+    }
+}
+
 /// Lays things out along the bar: from left to right, or `down`. Without a painter it only measures.
 struct Flow<'u, 'a, 'p> {
     ui: Option<&'u mut Ui<'a, 'p>>,
@@ -830,7 +874,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let cfg = &st.cfg.ai;
             // Small things, quiet until a limit is nearly used up. The rest is a click away.
             let quiet = matches!(cfg.detail, Detail::Rings | Detail::Apart);
-            let marks = matches!(cfg.detail, Detail::Apart | Detail::Marks);
+            let marks = matches!(cfg.detail, Detail::Apart | Detail::Marks | Detail::Logos);
             // The rings, their lines, and the mark in them.
             let (size, width, mark) = match (marks, cfg.both) {
                 (true, true) => (29.0, 2.2, 11.0),
@@ -868,7 +912,18 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.add(if ringed { size } else { mark }, |ui, r| {
                         limit_rings(ui, r, windows, (size - width) / 2.0, width, if quiet { c.dim } else { c.accent });
                         if let Some(p) = p.filter(|_| marks) {
-                            super::marks::draw(ui.p, &p.maker, r.center(mark, mark), c.text);
+                            if cfg.detail == Detail::Logos {
+                                let name = if p.maker.is_empty() { &p.name } else { &p.maker };
+                                let key = smooth_core::usage::logo_key(name, c.dark);
+                                let icon = key.as_deref().and_then(|k| st.icon(k)).or_else(|| st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(name)).and_then(|a| st.icon(&a.id)));
+                                if let Some(icon) = icon {
+                                    ui.p.image_fit(&icon, r.center(16.0, 16.0), 1.0);
+                                } else {
+                                    ui.center(&name.chars().next().unwrap_or('?').to_uppercase().to_string(), r, 11.0, 600, c.text);
+                                }
+                            } else {
+                                super::marks::draw(ui.p, &p.maker, r.center(mark, mark), c.text);
+                            }
                         }
                     });
                 }
@@ -1024,11 +1079,15 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let (c, edge) = (f.c, edge(st));
     let icon = st.cfg.bar.icon_size;
     let title = titles(st, ctx).0;
-    f.gap(5.0);
+    f.gap(ends(st));
     let tasks = st.tasks_on(ctx.monitor);
     // Without the button there has to be another way to Start, and something else on the island.
     let start = st.cfg.bar.start_button;
-    if start != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty() {
+    let show_start = start != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty();
+    let button_start = |f: &mut Flow| {
+        if !show_start {
+            return;
+        }
         f.add(SLOT, |ui, r| {
             let a = cell(r, edge, 36.0, 32.0);
             let draw = match start {
@@ -1040,10 +1099,14 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
             s.alt = Act::Open(What::Menu(Menu::System));
             s.pic = Some(START.into());
+            s.hug = Some(a.center(icon, icon).inset(-HUG, -HUG));
         });
-    }
+    };
     let n = tasks.len().min(ctx.apps);
     for (i, t) in tasks[..n].iter().enumerate() {
+        if i == ctx.start_slot {
+            button_start(f);
+        }
         let title = if t.windows.is_empty() { 0.0 } else { title };
         f.add(SLOT + title, |ui, all| {
             let r = rect(all.x, all.y, all.w - title, all.h);
@@ -1066,6 +1129,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.tip = st.cfg.bar.labels.then(|| far.as_ref().map_or(name.clone(), |p| format!("{name} · {p}")));
             s.drag = Some(key.clone());
             s.pic = s.drag.clone();
+            if title == 0.0 {
+                s.hug = Some(place(r, icon, edge).inset(-HUG, -HUG));
+            }
             let badge = st.badge(t);
             s.detail = match (far, &badge) {
                 (Some(p), _) => p,
@@ -1115,6 +1181,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             }
         });
     }
+    if ctx.start_slot >= n {
+        button_start(f);
+    }
     if n < tasks.len() {
         f.add(SLOT, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
@@ -1130,7 +1199,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.tip = st.cfg.bar.labels.then(|| tr("Recycle Bin").into());
         });
     }
-    f.gap(5.0);
+    f.gap(ends(st));
 }
 
 /// What an agent is up to.
@@ -1735,7 +1804,7 @@ mod tests {
             st.cfg.bar.desktops = look;
             let w = [0, 1, 2].map(|n| {
                 st.desks.shown = n;
-                size(&st, &sh, Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0 }, Island::Desktops).0
+                size(&st, &sh, Ctx { start_slot: 0, apps: 4, monitor: 0, w: 1920.0, h: 1080.0 }, Island::Desktops).0
             });
             assert!(w[0] == w[1] && w[1] == w[2], "{w:?}");
         }
@@ -1806,7 +1875,7 @@ mod tests {
         let mut st = State::new(Default::default(), plain());
         st.cfg.bar.recycle_bin = true;
         st.tasks = (0..40).map(|i| smooth_core::tasks::Task { id: i.to_string(), ..Default::default() }).collect();
-        let mut ctx = Ctx { apps: 0, monitor: 1, w: 900.0, h: 600.0 };
+        let mut ctx = Ctx { start_slot: 0, apps: 0, monitor: 1, w: 900.0, h: 600.0 };
         let all = crate::layout::islands(&st, &sh, &mut ctx, None);
         assert!((4..40).contains(&ctx.apps) && all.iter().all(|(_, r)| r.x >= 0.0 && r.right() <= ctx.w), "{} in {all:?}", ctx.apps);
         let wide = size(&st, &sh, ctx, Island::Apps).0;
@@ -1819,7 +1888,7 @@ mod tests {
         use super::*;
         use smooth_core::config::GpuShows;
         let sh = smooth_compose::Gfx::fonts().unwrap();
-        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { start_slot: 0, apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
         let mut st = State::new(Default::default(), plain());
         st.stats.gpus = vec![Gpu { celsius: Some(50.0), total: 8 << 30, ..Default::default() }];
         for shows in GpuShows::ALL {
@@ -1840,7 +1909,7 @@ mod tests {
     fn nothing_on_an_upright_bar_is_wider_than_the_bar() {
         use super::*;
         let sh = smooth_compose::Gfx::fonts().unwrap();
-        let ctx = Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { start_slot: 0, apps: 4, monitor: 0, w: 1920.0, h: 1080.0 };
         let mut st = State::new(Default::default(), plain());
         st.cfg.status.seconds = true;
         st.battery = Some(smooth_platform::power::Battery { percent: 100, charging: false, plugged: true, saver: false, minutes: None });
@@ -1901,7 +1970,7 @@ mod tests {
         assert_eq!(says(&st), "Recorder is listening");
         // With nothing left the time stays, or there would be nothing to point at.
         let sh = smooth_compose::Gfx::fonts().unwrap();
-        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { start_slot: 0, apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
         st.cfg.status.date = smooth_core::config::DateShows::Off;
         st.cfg.status.hidden = vec![Symbol::Clock];
         let whole = size(&st, &sh, ctx, Island::Status).0;

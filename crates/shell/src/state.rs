@@ -74,6 +74,7 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    Smooth,
     App(String),
     /// An app with an icon for each window, and this one.
     One(String, isize),
@@ -189,6 +190,7 @@ pub enum Field {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Slide {
+    MotionStrength,
     Volume,
     Brightness(isize),
     App(String),
@@ -237,6 +239,7 @@ impl Act {
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    ResizeSettings(bool),
     None,
     Open(What),
     Toggle(What),
@@ -492,6 +495,8 @@ pub enum To {
 /// What is known about new versions.
 #[derive(Clone, Debug, Default)]
 pub struct Update {
+    pub upstream: Option<Version>,
+    pub upstream_failed: bool,
     /// The newest one, which may be the one that is running.
     pub release: Option<Release>,
     pub stage: Stage,
@@ -509,6 +514,10 @@ pub enum Stage {
     Failed(String),
 }
 impl Update {
+    pub fn upstream_newer(&self) -> bool {
+        self.upstream.is_some_and(|v| v > smooth_core::release::BASE)
+    }
+
     /// A version newer than this one.
     pub fn newer(&self) -> Option<&Release> {
         self.release.as_ref().filter(|r| r.version > Version::own())
@@ -838,6 +847,10 @@ pub struct NoteRow {
     pub open: bool,
 }
 impl State {
+    pub fn motion_strength(&self) -> f32 {
+        self.cfg.look.motion_strength as f32 / 100.0
+    }
+
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
@@ -1072,6 +1085,7 @@ impl State {
         // Windows writes a date in the calendar of the region, which may be another one.
         let short = || self.dated(day).map_or_else(|| os::util::short_date(day), |d| d.digits.clone());
         match how {
+            DateShows::Numeric => day.numeric_date(),
             DateShows::Day => format!("{d} {}", self.day_number(day)),
             DateShows::Windows => short(),
             DateShows::Full => format!("{d} {}", short()),
@@ -1204,7 +1218,7 @@ impl State {
     /// The islands of a screen, from left to right.
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
         let key = self.key(monitor);
-        self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key))
+        self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key) && (monitor == self.main || !self.cfg.bar.main_only.contains(i)))
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
@@ -1783,6 +1797,7 @@ pub mod tests {
     #[test]
     fn silent_music_gives_way_to_what_was_chosen() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.pill.at_rest = AtRest::Greeting;
         st.track = Some(track("player", false));
         let ago = |s| Instant::now().checked_sub(Duration::from_secs(s));
         st.silent = ago(400);

@@ -2,6 +2,12 @@
 
 This is the map: what the parts are, which rules hold them together, and the reasons that cannot be read from the code.
 
+## Personal HUD
+
+The base is fursonek/smooth v0.7.1. The Motion changes come from Darkmuzishn0001/smooth at ab9a0f8. The motion crate blends springs, compose runs them, and shell chooses transitions in overlay and surface. The native settings window belongs to its monitor's overlay. Its lifetime follows Shown.settings even when another app takes focus.
+
+The core config parser imports legacy Personal HUD keys into the current status and search sections. Keep the data folder and release source separate from upstream. Only a configured fork can provide an installable release. Upstream supplies version information and the changelog link.
+
 ## Rules
 
 1. **The taskbar can always be brought back.** Everything that touches it is written so that the program may die on the next line.

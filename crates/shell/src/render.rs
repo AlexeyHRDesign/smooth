@@ -49,6 +49,22 @@ pub fn run(args: &[String]) -> Result<()> {
         crate::icons::LIGHT.store(has("light"), std::sync::atomic::Ordering::Relaxed);
         let scroll: f32 = val("scroll").and_then(|s| s.parse().ok()).unwrap_or(0.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        if has("logos") {
+            st.cfg.ai.detail = smooth_core::config::Detail::Logos;
+        }
+        if has("fork") {
+            st.cfg.bar.order = vec![Island::Pill, Island::Ai, Island::Memory, Island::Apps, Island::Status];
+            st.code = None;
+            st.track = None;
+            st.cfg.search.start_at = smooth_core::config::StartAt::Middle;
+            st.cfg.look.motion_strength = 65;
+        }
+        if has("center-start") {
+            st.cfg.bar.center_start = true;
+        }
+        if has("numeric-date") {
+            st.cfg.status.date = smooth_core::config::DateShows::Numeric;
+        }
         if has("12h") {
             st.cfg.general.clock = smooth_core::config::Clock::H12;
         }
@@ -102,7 +118,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let open = val("open").and_then(|name| pick(&mut st, name)).and_then(|v| v.into_iter().next()).filter(|w| !matches!(w, What::Island(_)));
         // The pill is as wide as before somebody pointed at it.
         if let Some(k) = st.keys.take() {
-            let ctx = Ctx { apps: 0, monitor: k.monitor, w: 1920.0, h: 1080.0 };
+            let ctx = Ctx { start_slot: 0, apps: 0, monitor: k.monitor, w: 1920.0, h: 1080.0 };
             st.keys = Some(Keys { width: views::bar::pill_width(&st, &gfx.shared, ctx), ..k });
         }
         let out = args.get(1).cloned().unwrap_or("out.png".into());
@@ -143,6 +159,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
+        "ai-rings" => What::Island(Island::Ai),
+        "menu-smooth" => What::Menu(Menu::Smooth),
+        "menu-layouts" => What::Menu(Menu::Keyboard),
         "bar" => return Some(vec![]),
         "bar-squares" => {
             st.cfg.bar.start_button = StartButton::Squares;
@@ -694,7 +713,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             }
             _ => {}
         }
-        let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let mut ctx = Ctx { start_slot: 0, apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let whole = list.is_empty();
         let parts: Vec<(What, Rect)> = if whole {
             layout::islands(&st, sh, &mut ctx, None).into_iter().map(|(i, r)| (What::Island(i), r)).collect()
@@ -717,6 +736,9 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                     p.inner(rect(0.0, 0.0, r.w, r.h), |p| {
                         let mut ui = Ui::new(p, &st, ctx);
                         views::draw(&mut ui, &what);
+                        if let Some(part) = views::still(&what) {
+                            part(&mut ui);
+                        }
                         out = ui.done();
                     });
                     if let Some((a, h)) = out.body {
@@ -772,8 +794,8 @@ fn new_version(newer: bool) -> Update {
         item("Notifications show the picture of whoever wrote."),
     ];
     let version = if newer { Version(own.0, own.1 + 1, 0) } else { own };
-    let release = Release { version, notes, url: String::new(), size: 1, sum: String::new(), page: String::new() };
-    Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
+    let release = Release { version, notes, api: String::new(), url: String::new(), size: 1, sum: String::new(), page: String::new() };
+    Update { upstream: None, upstream_failed: false, release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
 }
 
 fn agent(title: &str, phase: Phase) -> Agent {
@@ -796,6 +818,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
     p.inner(r, |p| {
         let mut ui = Ui::new(p, st, ctx);
         views::draw(&mut ui, w);
+        if let Some(part) = views::still(w) {
+            part(&mut ui);
+        }
         out = ui.done();
         if let Some((r, q)) = out.ring {
             p.stroke(r, q, 2.0, st.pal.accent);
@@ -870,7 +895,7 @@ fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
 }
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: (f32, f32), scale: f32, scroll: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
-    let mut ctx = Ctx { apps: 10, monitor: 1, w: screen.0, h: screen.1 };
+    let mut ctx = Ctx { start_slot: 0, apps: 10, monitor: 1, w: screen.0, h: screen.1 };
     let edge = st.cfg.bar.edge;
     let (mut all, mut beside) = (vec![], None);
     let (w, h) = match list.first() {

@@ -78,7 +78,7 @@ pub fn letters(st: &State) -> Vec<(char, f32)> {
         }
     }
 }
-fn searching(st: &State) -> bool {
+pub fn searching(st: &State) -> bool {
     !st.draft(Field::Search).trim().is_empty()
 }
 
@@ -115,7 +115,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
         let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
-        return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
+        return (rest(st, ctx).0.max(640.0_f32.min(ctx.w - 24.0)), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
     }
     rest(st, ctx)
 }
@@ -132,16 +132,27 @@ pub fn middle(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(m.x, top.min(ctx.h - s.1 - 12.0).max(12.0), s.0, s.1)
 }
 
+// The field stays against the bar as Start slides into search.
+fn at_bottom(st: &State) -> bool {
+    st.motion_strength() > 0.0 && st.cfg.search.start_at != StartAt::Middle && st.cfg.bar.edge == smooth_core::config::Edge::Bottom
+}
+pub fn field(ui: &mut Ui) {
+    let mut a = ui.p.area().inset(PAD, PAD);
+    let field = if at_bottom(ui.st) { a.cut_bottom(48.0) } else { a.cut_top(48.0) };
+    ui.field(field, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
+}
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
-    ui.field(a.cut_top(48.0), Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
-    a.cut_top(12.0);
+    if at_bottom(st) {
+        a.cut_bottom(60.0);
+    } else {
+        a.cut_top(60.0);
+    }
     if searching(st) {
         return results(ui, a);
     }
-    let mut foot = a.cut_bottom(40.0);
-    a.cut_bottom(10.0);
+    let mut foot = if at_bottom(st) { a.cut_top(50.0).cut_top(40.0) } else { a.cut_bottom(50.0).cut_bottom(40.0) };
     ui.out.body = Some((a, list_height(st)));
 
     // From the right. The first one behind a menu, so that no single click turns the computer off.
@@ -514,7 +525,7 @@ mod tests {
         for size in [StartSize::Small, StartSize::Normal, StartSize::Large] {
             st.cfg.search.start_size = size;
             for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (960.0, 540.0)] {
-                let ctx = Ctx { apps: 0, monitor: 0, w, h };
+                let ctx = Ctx { start_slot: 0, apps: 0, monitor: 0, w, h };
                 st.drafts.clear();
                 let start = middle(&st, ctx, super::size(&st, ctx));
                 st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("notes"));

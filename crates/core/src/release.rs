@@ -4,8 +4,32 @@ use serde_json::Value;
 use std::fmt;
 
 /// Where releases come from.
-pub const REPO: &str = "fursonek/smooth";
-/// The file of a release that is the program, for this processor. Older copies know the first name only.
+pub const UPSTREAM: &str = "fursonek/smooth";
+pub const CHANGELOG: &str = "https://github.com/fursonek/smooth/blob/main/CHANGELOG.md";
+/// Independent of the version number of our fork.
+pub const BASE: Version = Version(0, 7, 1);
+
+fn valid_fork(repo: &str) -> bool {
+    let Some((owner, name)) = repo.split_once('/') else { return false };
+    !repo.eq_ignore_ascii_case(UPSTREAM)
+        && !repo.eq_ignore_ascii_case("Darkmuzishn0001/smooth")
+        && [owner, name].iter().all(|s| !matches!(*s, "" | "." | "..") && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)))
+}
+
+/// Only release builds opt into a download source. Never fall back to upstream.
+pub fn fork() -> Option<&'static str> {
+    option_env!("SMOOTH_FORK_REPO").filter(|s| valid_fork(s))
+}
+
+/// Upstream metadata cannot become an installable Release.
+pub fn upstream_version(json: &str) -> Option<Version> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    if ["draft", "prerelease"].iter().any(|k| v[k].as_bool() == Some(true)) {
+        return None;
+    }
+    Version::parse(v["tag_name"].as_str()?)
+}
+/// The file of a release that is the program.
 const FILE: &str = if cfg!(target_arch = "aarch64") { "smooth-arm64.exe" } else { "smooth.exe" };
 /// Nothing this program has a reason to be bigger than.
 pub const LARGEST: u64 = 64 << 20;
@@ -41,8 +65,9 @@ pub enum Note {
 pub struct Release {
     pub version: Version,
     pub notes: Vec<Note>,
-    /// Where the program can be fetched.
+    /// Where the program can be fetched, and the same for somebody who has signed in.
     pub url: String,
+    pub api: String,
     pub size: u64,
     /// SHA-256 in small hexadecimal letters.
     pub sum: String,
@@ -51,6 +76,10 @@ pub struct Release {
 
 /// The answer of `/repos/…/releases/latest`. A release that lacks anything needed to check the file is none.
 pub fn read(json: &str) -> Option<Release> {
+    read_from(json, fork()?)
+}
+
+fn read_from(json: &str, repo: &str) -> Option<Release> {
     let v: Value = serde_json::from_str(json).ok()?;
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     if ["draft", "prerelease"].iter().any(|k| v.get(k).and_then(Value::as_bool).unwrap_or(false)) {
@@ -62,13 +91,25 @@ pub fn read(json: &str) -> Option<Release> {
         version: Version::parse(&text(&v, "tag_name"))?,
         notes: notes(&text(&v, "body")),
         url: text(file, "browser_download_url"),
+        api: text(file, "url"),
         size: file.get("size")?.as_u64()?,
         sum: digest.strip_prefix("sha256:")?.into(),
         page: text(&v, "html_url"),
     };
-    let ours = r.url.starts_with(&format!("https://github.com/{REPO}/releases/download/")) && r.page.starts_with(&format!("https://github.com/{REPO}/releases/"));
+    let ours = r.from_repo(repo);
     let whole = r.sum.len() == 64 && r.sum.bytes().all(|b| b.is_ascii_hexdigit()) && (1..=LARGEST).contains(&r.size);
     (ours && whole).then_some(r)
+}
+
+impl Release {
+    pub fn from_repo(&self, repo: &str) -> bool {
+        let tag = format!("v{}", self.version);
+        let asset = format!("https://api.github.com/repos/{repo}/releases/assets/");
+        valid_fork(repo)
+            && self.url == format!("https://github.com/{repo}/releases/download/{tag}/{FILE}")
+            && self.api.strip_prefix(&asset).is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            && self.page == format!("https://github.com/{repo}/releases/tag/{tag}")
+    }
 }
 
 /// The Markdown of a release as plain lines.
@@ -151,21 +192,35 @@ mod tests {
 
     fn answer(change: impl Fn(&mut Value)) -> Option<Release> {
         let mut v = serde_json::json!({
-            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/fursonek/smooth/releases/tag/v0.3.0",
+            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/example/smooth/releases/tag/v0.3.0",
             "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n",
             "assets": [{
                 "name": FILE, "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
-                "url": "https://api.github.com/repos/fursonek/smooth/releases/assets/1",
-                "browser_download_url": "https://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe",
+                "url": "https://api.github.com/repos/example/smooth/releases/assets/1",
+                "browser_download_url": format!("https://github.com/example/smooth/releases/download/v0.3.0/{FILE}"),
             }],
         });
         change(&mut v);
-        read(&v.to_string())
+        read_from(&v.to_string(), "example/smooth")
     }
 
     /// The program for the other kind of processor.
     const OTHER: &str = if cfg!(target_arch = "aarch64") { "smooth.exe" } else { "smooth-arm64.exe" };
 
+    #[test]
+    fn upstream_is_information_only() {
+        for repo in ["Fursonek/Smooth", "Darkmuzishn0001/smooth", "", "../test", "foo/bar/baz"] {
+            assert!(!valid_fork(repo));
+        }
+        let json = r#"{"tag_name":"v1.2.3","assets":[]}"#;
+        assert_eq!(upstream_version(json), Some(Version(1, 2, 3)));
+        assert_eq!(read(json), None);
+        let mut r = answer(|_| {}).unwrap();
+        assert!(!r.from_repo(UPSTREAM));
+        r.url = r.url.replace("example/smooth", UPSTREAM);
+        assert!(!r.from_repo("example/smooth"));
+        assert!(upstream_version(r#"{"tag_name":"v1.2.3","prerelease":true}"#).is_none());
+    }
     #[test]
     fn versions() {
         let v = |s| Version::parse(s);
