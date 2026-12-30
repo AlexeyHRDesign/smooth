@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="316" height="44" viewBox="0 0 316 44" role="img" aria-labelledby="title">
+  <title id="title">Download smooth.exe for Windows 11 x64</title>
+  <rect width="316" height="44" rx="10" fill="#1559c5"/>
+  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
+    <path d="M25 13v12m-5-5 5 5 5-5M16 26v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3"/>
+    <path d="M202 12v20" stroke-opacity=".35" stroke-width="1"/>
+  </g>
+  <g fill="#fff" font-family="Segoe UI, Arial, sans-serif">
+    <text x="45" y="27" font-size="14" font-weight="bold">Download smooth.exe</text>
+    <text x="259" y="26.5" font-size="12" text-anchor="middle">Windows 11 x64</text>
+  </g>
+</svg>

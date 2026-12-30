@@ -1,12 +1,16 @@
 # Smooth Fork · Personal HUD
 
+[![Download the latest smooth.exe for Windows 11 x64](docs/images/fork/download.svg)](https://github.com/AlexeyHRDesign/smooth/releases/latest/download/smooth.exe)
+
 **[fursonek](https://github.com/fursonek) created [Smooth](https://github.com/fursonek/smooth).** Personal HUD is an independent fork by [AlexeyHRDesign](https://github.com/AlexeyHRDesign), built on [Smooth 0.7.1](https://github.com/fursonek/smooth/releases/tag/v0.7.1) with animations from [Mohamad Turk’s Motion branch](https://github.com/Darkmuzishn0001/smooth/tree/motion).
 
 A Windows 11 taskbar for people who keep Claude and Codex open side by side. This fork identifies the providers on the bar, gives Start and its menu separate placement controls, and puts the keyboard picker one click away.
 
 ![Demo taskbar with separate Claude and Codex counters, centered Start and keyboard indicator](docs/images/fork/bar.png)
 
-**Try it** — [Build on Windows](#getting-it), then run `smooth.exe --try` beside your existing taskbar. All fork previews use English and sample data.
+**Try it** — In PowerShell, run `.\smooth.exe --try` from your download folder to preview Personal HUD alongside the Windows taskbar. All fork previews use English and sample data.
+
+[Release notes and SHA-256 checksums](https://github.com/AlexeyHRDesign/smooth/releases/latest) · [Setup instructions](#getting-it)
 
 ## What changed in Personal HUD 0.7.2
 
@@ -216,14 +220,7 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 ## Getting it
 
-Build Personal HUD from the [personal-hud branch](https://github.com/AlexeyHRDesign/smooth/tree/personal-hud) with Rust and the Visual Studio C++ build tools. Run these commands in PowerShell at the repository root.
-
-~~~powershell
-cargo build --release --locked -p smooth-shell
-.\target\release\smooth.exe --try
-~~~
-
-The EXE runs on its own. Common commands include the following.
+[Download the latest smooth.exe for Windows 11 x64](https://github.com/AlexeyHRDesign/smooth/releases/latest/download/smooth.exe) and run it directly. To preview it first, open PowerShell in the folder where you saved the file and run `.\smooth.exe --try`.
 
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
@@ -233,8 +230,6 @@ smooth.exe --install    copies it to your programs, with a shortcut
 
 The last one is also a button under *Settings → General* while Smooth is not installed.
 
-The [original Smooth releases](https://github.com/fursonek/smooth/releases) contain the upstream edition. The build above includes Personal HUD.
-
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
 `%LOCALAPPDATA%\Smooth Fork`; `config.toml` can be edited by hand, and a change counts as soon as the file is saved. They are only deleted if you say so.
 *Settings → Privacy* writes the settings into a file for another PC, and reads them from one.
@@ -242,6 +237,17 @@ The [original Smooth releases](https://github.com/fursonek/smooth/releases) cont
 Needs Windows 11, on x64 or ARM64. It is made on build 26300 and used on others.
 
 **Updates** — Settings → About links to the original project’s changelog. Fork builds configured with `SMOOTH_FORK_REPO=AlexeyHRDesign/smooth` only offer binaries from [this fork](https://github.com/AlexeyHRDesign/smooth/releases). Builds without a configured repository only check upstream news. You can turn off checks in About.
+
+### Build from source (optional)
+
+To build Personal HUD from the [personal-hud branch](https://github.com/AlexeyHRDesign/smooth/tree/personal-hud), install Rust and the Visual Studio C++ build tools. Run these commands in PowerShell at the repository root.
+
+~~~powershell
+cargo build --release --locked -p smooth-shell
+.\target\release\smooth.exe --try
+~~~
+
+The [original Smooth releases](https://github.com/fursonek/smooth/releases) contain the upstream edition.
 
 ## What it costs
 
